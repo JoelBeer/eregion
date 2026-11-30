@@ -198,7 +198,7 @@ h3 {
   border-color: var(--term-user, #8fb3c4);
 }
 .er-stage-card.is-selected {
-  background: #cdeff6;
+  background: var(--primary-100, #cdeff6);
   border: 2px solid var(--primary-600, #0b6594);
   padding: 7px 11px 7px 5px;
 }
@@ -267,11 +267,11 @@ h3 {
   background: var(--primary-50, #e4f1f8);
   color: var(--ink-900, #12263a);
 }
-.er-session .er-dictation {
+.er-chat .er-dictation {
   border-radius: 0;
-  background: var(--forge-900, #052e45);
-  color: var(--term-text, #d6ecef);
-  border-top: 1px solid var(--forge-600, #0f86c2);
+  background: var(--chat-head-bg);
+  color: var(--chat-text);
+  border-top: 1px solid var(--chat-border);
 }
 .er-dictation-hint {
   opacity: 0.75;
@@ -299,8 +299,8 @@ h3 {
 .er-dictation .er-dictation-meter span {
   background: var(--primary-600, #0b6594);
 }
-.er-session .er-dictation .er-dictation-meter span {
-  background: var(--aqua-400, #76e1ef);
+.er-chat .er-dictation .er-dictation-meter span {
+  background: var(--chat-accent);
 }
 .er-spinner {
   display: inline-block;
@@ -351,101 +351,302 @@ h3 {
   border-radius: 4px;
 }
 
-/* The conversation: what the agent said, with its tool calls folded under it (open with the chevron). */
-.er-said-block {
+/*
+ * The agent conversation. Prose in the app's sans at a comfortable size, monospace only for commands and code.
+ * Each step is what the agent said (Markdown) with the commands it ran folded into it: click the step to see them.
+ */
+.er-chat {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-}
-.er-tools {
-  padding-left: 16px;
-  color: var(--term-dim, #7fa9b1);
-}
-.er-tool-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
   min-width: 0;
-  padding: 1px 0;
-  border: none;
-  background: none;
-  color: inherit;
+  overflow: hidden;
+  border: 1px solid var(--chat-border);
+  border-radius: var(--radius-lg, 14px);
+  background: var(--chat-bg);
+  color: var(--chat-text);
+}
+.er-chat-head,
+.er-chat-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  background: var(--chat-head-bg);
+  font-size: 13px;
+}
+.er-chat-head {
+  border-bottom: 1px solid var(--chat-border);
+}
+.er-chat-foot {
+  border-top: 1px solid var(--chat-border);
+}
+.er-chat-name {
+  font-weight: 600;
+}
+.er-chat-dim {
+  color: var(--chat-dim);
+}
+.er-chat-path {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--chat-dim);
+}
+.er-chat-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px;
+  font-family: var(--font-sans);
+  font-size: 14.5px;
+  line-height: 1.6;
+  box-sizing: border-box;
+}
+.er-chat-body code,
+.er-chat-body pre {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+.er-chat-body :not(pre) > code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--chat-code-bg);
+}
+.er-chat-body pre {
+  background: var(--chat-code-bg) !important;
+}
+.er-chat-input {
+  flex: 1;
+  min-width: 200px;
+  min-height: 40px;
+  max-height: 50vh;
+  resize: vertical;
+  padding: 9px 12px;
+  border: 1px solid var(--border-300);
+  border-radius: 10px;
+  background: var(--chat-bg);
+  color: var(--chat-text);
   font: inherit;
-  text-align: left;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.er-chat-input:focus-visible {
+  outline: 2px solid var(--chat-accent);
+  outline-offset: 0;
+}
+.er-chat .er-mic {
+  width: 40px;
+  height: 40px;
+  border-color: var(--border-300);
+  color: var(--chat-accent);
+}
+.er-chat .er-mic[aria-pressed='true'] {
+  background: var(--chat-accent);
+  border-color: var(--chat-accent);
+  color: #ffffff;
+}
+
+/* A step: its dot, what it said, and a quiet line saying what it ran. */
+.er-turn {
+  display: flex;
+  flex-direction: column;
+}
+.er-turn-head {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  border-radius: 8px;
+  margin: -4px -8px;
+  padding: 4px 8px;
+}
+.er-turn.has-tools > .er-turn-head {
   cursor: pointer;
 }
-.er-tool-row:disabled {
-  cursor: default;
+.er-turn.has-tools > .er-turn-head:hover {
+  background: var(--chat-head-bg);
 }
-.er-tool-row:not(:disabled):hover {
-  color: var(--term-text, #d6ecef);
+.er-turn-head:focus-visible {
+  outline: 2px solid var(--chat-accent);
+  outline-offset: 0;
 }
-.er-tool-row:focus-visible {
-  outline: 2px solid var(--aqua-400, #76e1ef);
-  outline-offset: 2px;
-  border-radius: 4px;
-}
-.er-tool-chevron {
+.er-turn-dot {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 10px;
-  display: inline-block;
-  transition: transform 0.15s;
+  height: 10px;
+  margin-top: 8px;
+  border-radius: 999px;
+  background: var(--chat-accent);
 }
-.er-tool-chevron.open,
-.er-tool-row[aria-expanded='true'] > .er-tool-chevron {
-  transform: rotate(90deg);
+.er-turn-dot.failed {
+  background: var(--red-700);
 }
-.er-tool-mark {
-  flex: none;
-  width: 10px;
-  text-align: center;
+.er-turn-dot.running {
+  background: transparent;
 }
-.er-tool-summary,
-.er-tool-now {
+.er-turn-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.er-turn-body > div > p:first-child,
+.er-turn-body p {
+  margin: 0;
+}
+.er-turn-quiet {
+  color: var(--chat-dim);
+}
+.er-turn-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--chat-dim);
+}
+.er-turn-meta .failed {
+  color: var(--red-700);
+  font-weight: 600;
+}
+.er-turn-now {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--chat-text);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.er-tool-now {
-  color: var(--term-text, #d6ecef);
+.er-chevron {
+  display: inline-block;
+  width: 10px;
+  transition: transform 0.15s;
 }
-.er-tool-note {
+.er-chevron.open {
+  transform: rotate(90deg);
+}
+/* The commands a step ran, under it on a line down from its dot. */
+.er-turn-calls {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 8px 0 2px 4px;
+  padding-left: 18px;
+  border-left: 2px solid var(--chat-rule);
+}
+.er-call-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 2px 4px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--chat-dim);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.er-call-row:disabled {
+  cursor: default;
+}
+.er-call-row:not(:disabled):hover {
+  background: var(--chat-head-bg);
+  color: var(--chat-text);
+}
+.er-call-row:focus-visible {
+  outline: 2px solid var(--chat-accent);
+}
+.er-call-mark {
+  flex: none;
+  width: 12px;
+  text-align: center;
+}
+.er-call-mark.ok {
+  color: var(--ok-text);
+}
+.er-call-mark.failed {
+  color: var(--red-700);
+}
+.er-call-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.er-call-note {
   flex: none;
   font-style: italic;
 }
-.er-tool-list {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  margin: 2px 0 2px 18px;
-}
-.er-tool-output {
-  margin: 4px 0 6px 18px;
+.er-call-output {
+  margin: 4px 0 6px 20px;
   padding: 8px 10px;
-  max-height: 240px;
+  max-height: 260px;
   overflow: auto;
-  border-radius: 6px;
-  background: rgba(0, 0, 0, 0.25);
-  color: var(--term-text, #d6ecef);
-  font: inherit;
+  border-radius: 8px;
+  background: var(--code-bg);
+  color: var(--term-text);
+  font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/* Your messages: a bubble on the right. Eregion's notes and errors: quiet lines. */
+.er-msg-user {
+  align-self: flex-end;
+  max-width: 85%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+.er-msg-user-text {
+  padding: 8px 14px;
+  border-radius: 14px 14px 4px 14px;
+  background: var(--chat-user-bg);
+  white-space: pre-wrap;
+}
+.er-msg-tag {
+  font-size: 11px;
+  color: var(--chat-dim);
+}
+.er-msg-system {
+  font-size: 13px;
+  color: var(--chat-dim);
+}
+.er-msg-system::before {
+  content: '\21B3  ';
+}
+.er-msg-error {
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--red-100);
+  color: var(--red-700);
+  font-size: 13.5px;
+}
 .er-spinner.er-spinner-xs {
   width: 10px;
   height: 10px;
   border-width: 1.5px;
-  color: var(--aqua-400, #76e1ef);
+  color: var(--chat-accent);
 }
-.er-line-working {
+.er-working {
   display: flex;
   align-items: center;
   gap: 8px;
-  color: var(--term-dim, #7fa9b1);
+  font-size: 13px;
+  color: var(--chat-dim);
 }
 
 /* Scrollbars: a thin pill, no arrows or track; lighter on the dark blue parts of the app. */

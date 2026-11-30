@@ -6,6 +6,7 @@ import type { Ticket } from '@shared/tickets'
 import type { Db } from '../db'
 import { readDiffFile, readRepoDiff, type DiffTarget, type DiffTargets } from '../diffs'
 import { setViewed } from '../diffViews'
+import { FeedbackStore } from '../feedbackStore'
 import type { GitHubReviews } from '../integrations/githubReviews'
 import type { PrStore } from '../pipeline/prs'
 import type { TicketStore } from '../pipeline/stores'
@@ -262,12 +263,15 @@ export function createReviewsApi(deps: ReviewsDeps): ReviewsApi & { diffTargets:
     getThreads: async (subject, markSeen) => {
       const seenAt = store.seen(subject)
       if (markSeen) store.markSeen(subject)
+      const feedback = new FeedbackStore(db)
+      const { kind, id } = parseDiffSubject(subject)
+      const addressed = kind === 'ticket' ? feedback.addressed(id) : {}
       return Promise.all(
         prPlaces(subject).map(async (where): Promise<RepoThreads> => {
           try {
-            return { repo: where.repo, conversation: await current(where), error: null, seenAt }
+            return { repo: where.repo, conversation: await current(where), error: null, seenAt, addressed }
           } catch (error) {
-            return { repo: where.repo, conversation: null, error: (error as Error).message, seenAt }
+            return { repo: where.repo, conversation: null, error: (error as Error).message, seenAt, addressed }
           }
         })
       )

@@ -31,7 +31,7 @@ export class FakeGitHub implements GitHub {
   async createPr(runner: Runner, cwd: string, options: { base: string; branch: string; title: string; body: string; draft: boolean }): Promise<string> {
     const number = this.prs.length + 1
     const url = `https://github.com/me/app/pull/${number}`
-    this.prs.push({ id: `PR_${number}`, number, url, title: options.title, draft: options.draft, state: 'open', base: options.base, branch: options.branch, headSha: await this.head(runner, cwd, options.branch), additions: 1, deletions: 0, changedFiles: 1, mergedAt: null, body: options.body, cwd })
+    this.prs.push({ id: `PR_${number}`, number, url, title: options.title, draft: options.draft, state: 'open', base: options.base, branch: options.branch, headSha: await this.head(runner, cwd, options.branch), additions: 1, deletions: 0, changedFiles: 1, mergedAt: null, mergeable: 'clean', body: options.body, cwd })
     this.calls.push(`create ${options.branch}${options.draft ? ' draft' : ''}`)
     return url
   }

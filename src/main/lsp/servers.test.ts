@@ -7,7 +7,7 @@ import { openDatabase } from '../db'
 import { NativeRunner } from '../runner/native'
 import { git, makeRepo } from '../testing/git'
 import { createNavApi, parseGrep } from './navApi'
-import { LanguageServers, NotInstalled, type NavPlace } from './servers'
+import { LanguageServers, launchCommand, NotInstalled, type NavPlace } from './servers'
 
 const FAKE = resolve('src/main/testing/fake-lsp.mjs')
 const runner = new NativeRunner()
@@ -103,5 +103,72 @@ describe('code navigation API', () => {
 
   it('parses git grep output with colons in the text', () => {
     expect(parseGrep('app/A.php:3:9:$a = "x:y";\nnot a match\n')).toEqual([{ path: 'app/A.php', line: 3, column: 9, text: '$a = "x:y";' }])
+  })
+})
+
+/** The native runner, except `intelephense` isn't on the PATH, npm's global folder is `npmRoot`, and installs are counted. */
+function hiddenRunner(npmRoot: string, onInstall: () => Promise<void> = async () => undefined): { runner: NativeRunner; installs: () => number } {
+  const real = new NativeRunner()
+  let installs = 0
+  const runner = Object.create(real) as NativeRunner
+  runner.exec = async (argv, options) => {
+    const line = argv.join(' ')
+    if (line.includes('command -v intelephense')) return { code: 1, stdout: '', stderr: '' }
+    if (line.includes('npm root -g')) return { code: 0, stdout: `${npmRoot}\n`, stderr: '' }
+    if (line.includes('npm install -g intelephense')) {
+      installs++
+      await onInstall()
+      return { code: 0, stdout: '', stderr: '' }
+    }
+    return real.exec(argv, options)
+  }
+  return { runner, installs: () => installs }
+}
+
+describe.skipIf(process.platform === 'win32')('finding Intelephense', () => {
+  it("runs it from npm's global folder with node when its bin isn't on the PATH", async () => {
+    const npmRoot = await mkdtemp(join(tmpdir(), 'eregion-npm-'))
+    const { runner } = hiddenRunner(npmRoot)
+    const settings = { ...DEFAULT_NAV_SETTINGS }
+    expect(await launchCommand(runner, settings)).toBeNull()
+    const script = join(npmRoot, 'intelephense', 'lib', 'intelephense.js')
+    await mkdir(join(npmRoot, 'intelephense', 'lib'), { recursive: true })
+    await (await import('node:fs/promises')).copyFile(FAKE, script)
+    expect(await launchCommand(runner, settings)).toEqual(['node', script, '--stdio'])
+
+    // And the server really starts that way (the copy isn't executable; node runs it).
+    const root = await mkdtemp(join(tmpdir(), 'eregion-lsp-'))
+    await mkdir(join(root, 'app'), { recursive: true })
+    await (await import('node:fs/promises')).writeFile(join(root, 'app/A.php'), '<?php\n')
+    const servers = new LanguageServers({ cacheRoot: async () => join(root, '.cache'), changed: () => undefined })
+    expect(await servers.definition({ runner, root, mainPath: root, settings }, 'app/A.php', 'php', 1, 1)).toHaveLength(2)
+    await servers.stopAll()
+  }, 30_000)
+
+  it('runs one install at a time, however often Set up is clicked', async () => {
+    const npmRoot = await mkdtemp(join(tmpdir(), 'eregion-npm-'))
+    let finish: () => void = () => undefined
+    const { runner, installs } = hiddenRunner(npmRoot, async () => {
+      await new Promise<void>((done) => (finish = done))
+      await mkdir(join(npmRoot, 'intelephense', 'lib'), { recursive: true })
+      await (await import('node:fs/promises')).writeFile(join(npmRoot, 'intelephense', 'lib', 'intelephense.js'), '')
+    })
+    const servers = new LanguageServers({ cacheRoot: async () => join(npmRoot, '.cache'), changed: () => undefined })
+    const api = createNavApi({ db: openDatabase(':memory:'), servers, changed: () => undefined, targets: async () => [{ repo: 'api', repoId: 1, mainPath: npmRoot, runner, path: npmRoot, base: 'origin/main', branch: null }] })
+    const clicks = [api.navInstall('review:1', 'api'), api.navInstall('review:1', 'api'), api.navInstall('review:1', 'api')]
+    await until(() => installs() === 1)
+    finish()
+    await Promise.all(clicks)
+    expect(installs()).toBe(1)
+    await servers.stopAll()
+  }, 30_000)
+
+  it("says so when the install worked but the server still can't be found", async () => {
+    const npmRoot = await mkdtemp(join(tmpdir(), 'eregion-npm-'))
+    const { runner } = hiddenRunner(join(npmRoot, 'elsewhere'))
+    const servers = new LanguageServers({ cacheRoot: async () => join(npmRoot, '.cache'), changed: () => undefined })
+    const api = createNavApi({ db: openDatabase(':memory:'), servers, changed: () => undefined, targets: async () => [{ repo: 'api', repoId: 1, mainPath: npmRoot, runner, path: npmRoot, base: 'origin/main', branch: null }] })
+    await expect(api.navInstall('review:1', 'api')).rejects.toThrow("still can't find intelephense")
+    await servers.stopAll()
   })
 })

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactElement } from 'react'
+import { useEffect, useRef, useState, type ReactElement } from 'react'
 import type { AgentEvent } from '@shared/agent'
 import { dayLabel, visitor, type Chat } from '@shared/forge'
 import type { ModelOption } from '@shared/agents'
@@ -218,40 +218,128 @@ function ChatView({ chat }: { chat: Chat }): ReactElement {
   )
 }
 
+/** A checkbox that also shows "some" (for a day with only some of its chats selected). */
+function GroupCheck({ checked, some, label, onChange }: { checked: boolean; some: boolean; label: string; onChange: (checked: boolean) => void }): ReactElement {
+  const box = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (box.current) box.current.indeterminate = some && !checked
+  }, [some, checked])
+  return <input ref={box} type="checkbox" aria-label={label} checked={checked} onChange={(event) => onChange(event.target.checked)} />
+}
+
 /** Quick one-off chats that don't need a ticket. */
 export function Forge({ projectId, chatId }: { projectId: number; chatId: number | null }): ReactElement {
   const chats = useChats(projectId)
   const crew = useCrew()
   const [creating, setCreating] = useState(false)
+  // Select mode: tick chats (or a whole day, or all of them) and delete them together.
+  const [selecting, setSelecting] = useState(false)
+  const [selected, setSelected] = useState<Set<number>>(new Set())
   const chat = chats?.find((item) => item.id === chatId)
   const days = [...new Set((chats ?? []).map((item) => dayLabel(item.updatedAt)))]
+  const all = (chats ?? []).map((item) => item.id)
+  // Chats that disappear (deleted elsewhere) drop out of the selection.
+  useEffect(() => {
+    setSelected((current) => new Set([...current].filter((id) => all.includes(id))))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [all.join(',')])
+  const toggle = (ids: number[], on: boolean): void =>
+    setSelected((current) => {
+      const next = new Set(current)
+      for (const id of ids) {
+        if (on) next.add(id)
+        else next.delete(id)
+      }
+      return next
+    })
+  const stopSelecting = (): void => {
+    setSelecting(false)
+    setSelected(new Set())
+  }
+  const removeSelected = useAction(async () => {
+    const count = selected.size
+    if (count === 0) return
+    const what = count === 1 ? 'this chat' : count === all.length ? `all ${count} chats` : `${count} chats`
+    if (!window.confirm(`Delete ${what}? Their conversations are removed, any still running are stopped, and their cost stays out of Costs too. This can't be undone.`)) return
+    const ids = [...selected]
+    await window.eregion.deleteChats(ids)
+    if (chatId !== null && ids.includes(chatId)) navigate({ name: 'forge', projectId, chatId: null })
+    stopSelecting()
+  })
   return (
     <main style={{ flex: 1, minWidth: 0, padding: '24px 28px', display: 'flex', gap: 20, alignItems: 'flex-start' }}>
       <nav aria-label="Chats" style={{ flex: '0 0 260px', display: 'flex', flexDirection: 'column', gap: 12 }}>
         <div style={{ display: 'flex', alignItems: 'center' }}>
           <h1 style={{ fontSize: 22 }}>Forge</h1>
           <div style={{ flex: 1 }} />
-          <button
-            type="button"
-            className="er-btn er-btn-primary er-btn-sm"
-            onClick={() => {
-              setCreating(true)
-              navigate({ name: 'forge', projectId, chatId: null })
-            }}
-          >
-            + New chat
-          </button>
+          {!selecting && all.length > 0 && (
+            <button type="button" className="er-btn er-btn-ghost er-btn-sm" onClick={() => setSelecting(true)} title="Tick chats to delete several at once">
+              Select
+            </button>
+          )}
+          {!selecting && (
+            <button
+              type="button"
+              className="er-btn er-btn-primary er-btn-sm"
+              onClick={() => {
+                setCreating(true)
+                navigate({ name: 'forge', projectId, chatId: null })
+              }}
+            >
+              + New chat
+            </button>
+          )}
         </div>
+        {selecting && (
+          <div role="toolbar" aria-label="Selected chats" style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '8px 10px', borderRadius: 10, background: 'var(--surface-0, #FFFFFF)', border: '1px solid var(--border-200)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                <GroupCheck label="Select all chats" checked={all.length > 0 && selected.size === all.length} some={selected.size > 0} onChange={(on) => setSelected(on ? new Set(all) : new Set())} />
+                Select all
+              </label>
+              <div style={{ flex: 1 }} />
+              <span className="muted">{selected.size} selected</span>
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button type="button" className="er-btn er-btn-sm er-btn-primary" style={{ flex: 1, background: 'var(--red-700, #B42318)', borderColor: 'var(--red-700, #B42318)' }} disabled={selected.size === 0 || removeSelected.pending} onClick={() => void removeSelected.run()}>
+                {removeSelected.pending ? 'Deleting…' : selected.size === 0 ? 'Delete' : `Delete ${selected.size} chat${selected.size === 1 ? '' : 's'}`}
+              </button>
+              <button type="button" className="er-btn er-btn-sm er-btn-ghost" onClick={stopSelecting} disabled={removeSelected.pending}>
+                Cancel
+              </button>
+            </div>
+            {removeSelected.error && <span className="error-text" style={{ fontSize: 13 }}>{removeSelected.error}</span>}
+          </div>
+        )}
         {chats?.length === 0 && <span className="muted">No chats yet.</span>}
-        {days.map((day) => (
+        {days.map((day) => {
+          const ofDay = (chats ?? []).filter((item) => dayLabel(item.updatedAt) === day)
+          const ids = ofDay.map((item) => item.id)
+          const picked = ids.filter((id) => selected.has(id)).length
+          return (
           <div key={day} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <span className="muted" style={{ fontSize: 12, fontWeight: 600 }}>
+            <span className="muted" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, fontWeight: 600 }}>
+              {selecting && <GroupCheck label={`Select ${day}'s chats`} checked={picked === ids.length} some={picked > 0} onChange={(on) => toggle(ids, on)} />}
               {day}
             </span>
-            {(chats ?? [])
-              .filter((item) => dayLabel(item.updatedAt) === day)
+            {ofDay
               .map((item) => {
                 const member = who(item, crew)
+                if (selecting) {
+                  return (
+                    <label key={item.id} style={{ display: 'flex', gap: 8, alignItems: 'center', borderRadius: 8, padding: '6px 8px', cursor: 'pointer', background: selected.has(item.id) ? 'var(--aqua-50)' : 'transparent' }}>
+                      <input type="checkbox" checked={selected.has(item.id)} onChange={(event) => toggle([item.id], event.target.checked)} />
+                      <CrewAvatar member={member} size={22} />
+                      <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                        <span style={{ fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.title}</span>
+                        <span className="muted" style={{ fontSize: 12 }}>
+                          {member.name}
+                          {item.costUsd > 0 ? ` · ${money(item.costUsd)}` : ''}
+                        </span>
+                      </span>
+                    </label>
+                  )
+                }
                 return (
                   <button
                     key={item.id}
@@ -276,7 +364,8 @@ export function Forge({ projectId, chatId }: { projectId: number; chatId: number
                 )
               })}
           </div>
-        ))}
+          )
+        })}
       </nav>
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 14 }}>
         {chat && !creating ? (

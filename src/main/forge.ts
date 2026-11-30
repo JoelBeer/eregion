@@ -121,10 +121,28 @@ export class Forge {
   }
 
   async remove(chatId: number): Promise<void> {
-    const chat = this.get(chatId)
-    for (const runId of chat.runIds) if (this.deps.agents.liveState(runId)) await this.deps.agents.stop(runId)
-    this.deps.db.prepare('DELETE FROM chats WHERE id = ?').run(chatId)
-    this.deps.changed(chat.projectId)
+    await this.removeMany([chatId])
+  }
+
+  /**
+   * Deletes chats in one go: each one's live session is stopped first, then the chats are removed together, and
+   * each project they were in hears once. Chats that are already gone are skipped. Returns how many went.
+   */
+  async removeMany(chatIds: number[]): Promise<number> {
+    const chats = [...new Set(chatIds)].flatMap((id) => {
+      try {
+        return [this.get(id)]
+      } catch {
+        return []
+      }
+    })
+    for (const chat of chats) for (const runId of chat.runIds) if (this.deps.agents.liveState(runId)) await this.deps.agents.stop(runId)
+    const remove = this.deps.db.prepare('DELETE FROM chats WHERE id = ?')
+    this.deps.db.transaction(() => {
+      for (const chat of chats) remove.run(chat.id)
+    })()
+    for (const projectId of new Set(chats.map((chat) => chat.projectId))) this.deps.changed(projectId)
+    return chats.length
   }
 
   /** The repos a chat reads: each one's folder in the project's plan checkout, made if missing. */

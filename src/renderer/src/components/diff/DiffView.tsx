@@ -5,7 +5,9 @@ import { hunkLines, threadPlacement, type ReviewThread } from '@shared/reviews'
 import type { DiffFile, DiffFileContents, RepoDiff, ViewedState } from '@shared/ticketDetail'
 import { errorMessage } from '../../hooks'
 import { FileTree, fileKey } from './FileTree'
+import './diff.css'
 import { AllFiles } from './AllFiles'
+import { useResizable } from './resize'
 import type { DiffControls, Reveal } from './MonacoDiff'
 import { setNavigator } from './navigator'
 import { QuickOpen } from './QuickOpen'
@@ -26,16 +28,16 @@ interface Props {
   /** What the diff is of (`ticket:<id>`), for file contents and viewed marks. */
   subject: string
   repos: RepoDiff[]
-  /** Beside each repo's name in the tree. */
-  repoActions?: (repo: RepoDiff) => ReactNode
-  /** In the open file's header (Open in editor). */
-  fileActions?: (repo: string, file: DiffFile) => ReactNode
   /** The PRs' GitHub threads, drawn under their lines, with commenting. */
   threads?: ThreadsModel
-  /** A third column to the right of the diff (the conversation). */
+  /** A third column to the right of the diff (the PR conversation), hidden until you show it. */
   aside?: ReactNode
+  /** What the toolbar's button for it says ("PR conversation"). */
+  asideLabel?: string
   /** Opens a file from outside (the conversation's links to outdated threads). */
   openFile?: { repo: string; path: string; at: number } | null
+  /** A review thread to land on (from a Home row): its file opens at its line, with the conversation shown. */
+  openThread?: string | null
 }
 
 const NOTE_LABEL = { 'start-here': 'Start here', 'second-look': 'Worth a second look', skim: 'Safe to skim' } as const
@@ -62,7 +64,7 @@ function Patch({ patch }: { patch: string }): ReactElement {
 }
 
 function Tag({ children, tone = 'info', title }: { children: ReactNode; tone?: 'info' | 'neutral' | 'amber'; title?: string }): ReactElement {
-  const colours = { info: ['var(--aqua-50)', '#2F6F8F'], neutral: ['#F0F4F5', 'var(--ink-600)'], amber: ['var(--amber-100)', 'var(--amber-800)'] }[tone]
+  const colours = { info: ['var(--aqua-50)', 'var(--info-text)'], neutral: ['var(--neutral-bg)', 'var(--ink-600)'], amber: ['var(--amber-100)', 'var(--amber-800)'] }[tone]
   return (
     <span title={title} style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 999, background: colours[0], color: colours[1], whiteSpace: 'nowrap' }}>
       {children}
@@ -123,11 +125,12 @@ function typing(target: EventTarget | null): boolean {
 /**
  * The diff of one or more repos: a file tree on the left and Monaco's diff editor on the right, inline unless
  * you switch to side by side. Keys: j / k next and previous file, n / p next and previous change, v mark viewed
- * and go to the next unviewed file, t inline or side by side. Following the code: Cmd-click a symbol to go to its
+ * and go to the next unviewed file, t inline or side by side, f (or F11) focus, which fills the window with the
+ * viewer (Escape leaves it). The file list and the conversation can be dragged wider. Following the code: Cmd-click a symbol to go to its
  * definition (an unchanged file opens read-only), Cmd-[ and Cmd-] back and forward, Cmd-P go to file, Cmd-T search
  * symbols, and Monaco's own Shift-F12 (usages) and Alt-F12 (peek).
  */
-export function DiffView({ subject, repos, repoActions, fileActions, threads, aside, openFile }: Props): ReactElement {
+export function DiffView({ subject, repos, threads, aside, asideLabel = 'Conversation', openFile, openThread }: Props): ReactElement {
   const entries = useMemo<Entry[]>(
     () => repos.flatMap((repo) => groupsOrder(diffGroups(repo.files)).map((file) => ({ key: fileKey(repo.repo, file.path), repo: repo.repo, file }))),
     [repos]
@@ -154,6 +157,12 @@ export function DiffView({ subject, repos, repoActions, fileActions, threads, as
   const history = useRef<{ places: Place[]; index: number }>({ places: [], index: -1 })
   const [, setHistoryVersion] = useState(0)
   const repoNames = useMemo(() => repos.map((repo) => repo.repo), [repos])
+  // Layout: the conversation starts hidden, the panes can be dragged wider, and focus fills the window.
+  const [showAside, setShowAside] = useState(false)
+  const [focus, setFocus] = useState(false)
+  const [focusTop, setFocusTop] = useState(0)
+  const tree = useResizable('diff.treeWidth', 300, 180, 640, 1)
+  const side = useResizable('diff.asideWidth', 360, 260, 760, -1)
 
   useEffect(() => {
     void window.eregion.getSetting('diff.sideBySide', false).then(setSideBySide)
@@ -234,6 +243,12 @@ export function DiffView({ subject, repos, repoActions, fileActions, threads, as
     })
   }, [])
 
+  const toggleFocus = useCallback(() => {
+    // Focus sits just below the window's own title bar, when there is one.
+    setFocusTop(document.querySelector('.er-titlebar')?.getBoundingClientRect().bottom ?? 0)
+    setFocus((value) => !value)
+  }, [])
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       if (event.metaKey || event.ctrlKey || event.altKey || typing(event.target)) return
@@ -243,7 +258,10 @@ export function DiffView({ subject, repos, repoActions, fileActions, threads, as
         n: () => controls.current?.goToChange('next'),
         p: () => controls.current?.goToChange('previous'),
         v: markAndNext,
-        t: toggleSideBySide
+        t: toggleSideBySide,
+        f: toggleFocus,
+        F11: toggleFocus,
+        ...(focus ? { Escape: () => setFocus(false) } : {})
       }
       const action = actions[event.key]
       if (!action) return
@@ -252,7 +270,7 @@ export function DiffView({ subject, repos, repoActions, fileActions, threads, as
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [move, markAndNext, toggleSideBySide])
+  }, [move, markAndNext, toggleSideBySide, toggleFocus, focus])
 
   // The language servers' state, kept current by their events.
   const loadStatus = useCallback(() => {
@@ -332,6 +350,26 @@ export function DiffView({ subject, repos, repoActions, fileActions, threads, as
     return () => setNavigator(null)
   }, [subject])
 
+  // Landing on a review thread from Home, once the threads have loaded: its file at its line, with the conversation
+  // shown.
+  const landed = useRef<string | null>(null)
+  useEffect(() => {
+    if (!openThread || landed.current === openThread || !threads) return
+    for (const [repo, entry] of threads.byRepo) {
+      const thread = entry.conversation?.threads.find((item) => item.id === openThread)
+      if (thread) {
+        landed.current = openThread
+        setShowAside(true)
+        if (thread.line !== null && !thread.outdated) goTo({ repo, path: thread.path, line: thread.line, column: 1 })
+        else {
+          const changed = entries.find((entry) => entry.repo === repo && entry.file.path === thread.path)
+          if (changed) select(changed.key)
+        }
+        return
+      }
+    }
+  }, [openThread, threads, entries, goTo, select])
+
   // Cmd-[ and Cmd-] (Ctrl elsewhere) for back and forward, Cmd-P to go to a file, Cmd-T to search symbols. Caught
   // before the editor sees them, since it has its own meanings for some.
   useEffect(() => {
@@ -386,12 +424,22 @@ export function DiffView({ subject, repos, repoActions, fileActions, threads, as
     setCursor(line)
   }, [])
   const phpRepos = repos.filter((repo) => repo.files.some((file) => /\.php$/i.test(file.path)) || browsing?.repo === repo.repo)
+  const [starting, setStarting] = useState<Set<string>>(new Set())
   const start = async (repo: string, install: boolean): Promise<void> => {
+    if (starting.has(repo)) return
+    setStarting((names) => new Set(names).add(repo))
     try {
       if (install) await window.eregion.navInstall(subject, repo)
       await window.eregion.navStart(subject, repo)
+      setNotice(null)
     } catch (error) {
       setNotice(errorMessage(error))
+    } finally {
+      setStarting((names) => {
+        const next = new Set(names)
+        next.delete(repo)
+        return next
+      })
     }
     loadStatus()
   }
@@ -428,7 +476,7 @@ export function DiffView({ subject, repos, repoActions, fileActions, threads, as
   }
   const zones: Zone[] = []
   if (actions) {
-    for (const item of placed) if (item.place) zones.push({ key: item.thread.id, after: item.place.after, order: item.place.note ? 'after-removed' : 'before-removed', content: <ThreadCard thread={item.thread} actions={actions} note={item.place.note} /> })
+    for (const item of placed) if (item.place) zones.push({ key: item.thread.id, after: item.place.after, order: item.place.note ? 'after-removed' : 'before-removed', content: <ThreadCard thread={item.thread} actions={actions} note={item.place.note} addressed={current ? threads?.byRepo.get(current.repo)?.addressed[item.thread.id] : undefined} /> })
     if (composer && !('file' in composer)) {
       zones.push({
         key: `new-${composer.startLine ?? ''}-${composer.line}`,
@@ -516,7 +564,14 @@ export function DiffView({ subject, repos, repoActions, fileActions, threads, as
     )
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+    <div
+      aria-label={focus ? 'Diff, in focus' : undefined}
+      style={
+        focus
+          ? { position: 'fixed', top: focusTop, left: 0, right: 0, bottom: 0, zIndex: 50, display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 12px 12px', background: 'var(--surface-50, #F1F7FA)' }
+          : { display: 'flex', flexDirection: 'column', gap: 8 }
+      }
+    >
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12, fontSize: 13 }}>
         <strong>
           {viewedCount} of {counted.length} file{counted.length === 1 ? '' : 's'} viewed
@@ -555,9 +610,14 @@ export function DiffView({ subject, repos, repoActions, fileActions, threads, as
           />
           Hide whitespace changes
         </label>
-        <span className="er-key" title="j / k: next or previous file · n / p: next or previous change · v: mark viewed and go to the next unviewed file · t: inline or side by side">
-          j k · n p · v · t
-        </span>
+        {aside && (
+          <button type="button" className={`er-btn er-btn-sm${showAside ? ' er-btn-primary' : ' er-btn-ghost'}`} aria-pressed={showAside} onClick={() => setShowAside(!showAside)}>
+            {asideLabel}
+          </button>
+        )}
+        <button type="button" className={`er-btn er-btn-sm${focus ? ' er-btn-primary' : ' er-btn-ghost'}`} aria-pressed={focus} onClick={toggleFocus} title={focus ? 'Back to the page (F or Escape)' : 'Fill the window with the diff (F)'}>
+          {focus ? 'Exit focus' : 'Focus'}
+        </button>
       </div>
       {(phpRepos.length > 0 || notice) && (
         <div role="status" style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: 12.5, color: 'var(--ink-600)' }}>
@@ -569,12 +629,12 @@ export function DiffView({ subject, repos, repoActions, fileActions, threads, as
                 {repos.length > 1 && <strong>{repo.repo}:</strong>}
                 <span>{statusText(status)}</span>
                 {status.state === 'not-installed' && (
-                  <button type="button" className="er-btn er-btn-sm" onClick={() => void start(repo.repo, true)}>
-                    Set up
+                  <button type="button" className="er-btn er-btn-sm" onClick={() => void start(repo.repo, true)} disabled={starting.has(repo.repo)}>
+                    {starting.has(repo.repo) ? 'Installing…' : 'Set up'}
                   </button>
                 )}
                 {(status.state === 'idle' || status.state === 'failed') && (
-                  <button type="button" className="er-btn er-btn-sm er-btn-ghost" onClick={() => void start(repo.repo, false)}>
+                  <button type="button" className="er-btn er-btn-sm er-btn-ghost" onClick={() => void start(repo.repo, false)} disabled={starting.has(repo.repo)}>
                     {status.state === 'failed' ? 'Start again' : 'Start now'}
                   </button>
                 )}
@@ -584,8 +644,8 @@ export function DiffView({ subject, repos, repoActions, fileActions, threads, as
           {notice && <span style={{ color: 'var(--amber-800)' }}>{notice}</span>}
         </div>
       )}
-      <div style={{ display: 'flex', height: 'calc(100vh - 150px)', minHeight: 480, border: '1px solid var(--border-200)', borderRadius: 10, overflow: 'hidden', background: 'var(--surface-0, #FFFFFF)' }}>
-        <div ref={treePane} style={{ flex: '0 0 300px', overflowY: 'auto', borderRight: '1px solid var(--border-200)' }}>
+      <div style={{ display: 'flex', ...(focus ? { flex: 1, minHeight: 0 } : { height: 'calc(100vh - 150px)', minHeight: 480 }), border: '1px solid var(--border-200)', borderRadius: 10, overflow: 'hidden', background: 'var(--surface-0, #FFFFFF)' }}>
+        <div ref={treePane} style={{ flex: `0 1 ${tree.width}px`, minWidth: 180, overflowY: 'auto' }}>
           <div role="tablist" aria-label="Files" style={{ display: 'flex', gap: 4, padding: '6px 8px 0', position: 'sticky', top: 0, background: 'var(--surface-0, #FFFFFF)', zIndex: 1 }}>
             {(['changed', 'all'] as const).map((tab) => (
               <button
@@ -616,12 +676,13 @@ export function DiffView({ subject, repos, repoActions, fileActions, threads, as
                 return next
               })
             }
-            repoActions={repoActions}
             commentCounts={commentCounts}
           />
           )}
         </div>
-        <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', position: 'relative' }}>
+        {tree.handle('Resize the file list')}
+        {/* The code keeps at least 320 px: on a narrow window the file list and conversation give way first. */}
+        <div style={{ flex: '1 0 320px', minWidth: 320, display: 'flex', flexDirection: 'column', position: 'relative' }}>
           {quickOpen && <QuickOpen subject={subject} repos={repoNames} mode={quickOpen} onOpen={(repo, path, line, column) => goTo({ repo, path, line, column })} onClose={() => setQuickOpen(null)} />}
           {browsing && (
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: '8px 12px', borderBottom: '1px solid var(--border-200)' }}>
@@ -653,7 +714,6 @@ export function DiffView({ subject, repos, repoActions, fileActions, threads, as
                   Comment on file
                 </button>
               )}
-              {fileActions?.(current.repo, current.file)}
               <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }} title="v marks it viewed and goes to the next unviewed file">
                 <input type="checkbox" checked={state === 'yes'} onChange={(event) => setFileViewed(current, event.target.checked)} />
                 Viewed
@@ -683,7 +743,8 @@ export function DiffView({ subject, repos, repoActions, fileActions, threads, as
           )}
           <div style={{ position: 'relative', flex: 1, minHeight: 0, background: 'var(--forge-900)', color: 'var(--term-text)' }}>{body}</div>
         </div>
-        {aside && <aside style={{ flex: '0 0 340px', overflowY: 'auto', borderLeft: '1px solid var(--border-200)' }}>{aside}</aside>}
+        {aside && showAside && side.handle(`Resize the ${asideLabel.toLowerCase()}`)}
+        {aside && showAside && <aside style={{ flex: `0 1 ${side.width}px`, minWidth: 240, overflowY: 'auto' }}>{aside}</aside>}
       </div>
     </div>
   )

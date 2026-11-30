@@ -27,6 +27,8 @@ interface PrRow {
   checked_at: string | null
   merged_at: string | null
   attempts: number
+  mergeable: 'clean' | 'conflicting' | 'unknown'
+  mergeable_checked_at: string | null
 }
 
 export interface StoredPr extends PullRequest {
@@ -61,6 +63,8 @@ function toPr(row: PrRow): StoredPr {
     checkedAt: row.checked_at,
     mergedAt: row.merged_at,
     attempts: row.attempts,
+    mergeable: row.mergeable,
+    mergeableCheckedAt: row.mergeable_checked_at,
     headSha: row.head_sha,
     rerunSha: row.rerun_sha,
     pushedSha: row.pushed_sha
@@ -89,13 +93,14 @@ export class PrStore {
   save(ticketId: number, repoId: number, info: PrInfo, autofix: boolean): StoredPr {
     this.db
       .prepare(
-        `INSERT INTO pull_requests (ticket_id, repo_id, number, url, title, draft, state, base, branch, additions, deletions, changed_files, head_sha, autofix, pushed_sha, merged_at)
-         VALUES (@ticketId, @repoId, @number, @url, @title, @draft, @state, @base, @branch, @additions, @deletions, @changedFiles, @headSha, @autofix, @headSha, @mergedAt)
+        `INSERT INTO pull_requests (ticket_id, repo_id, number, url, title, draft, state, base, branch, additions, deletions, changed_files, head_sha, autofix, pushed_sha, merged_at, mergeable, mergeable_checked_at)
+         VALUES (@ticketId, @repoId, @number, @url, @title, @draft, @state, @base, @branch, @additions, @deletions, @changedFiles, @headSha, @autofix, @headSha, @mergedAt, @mergeable, @checkedAt)
          ON CONFLICT (ticket_id, repo_id) DO UPDATE SET number = excluded.number, url = excluded.url, title = excluded.title, draft = excluded.draft,
            state = excluded.state, base = excluded.base, branch = excluded.branch, additions = excluded.additions, deletions = excluded.deletions,
-           changed_files = excluded.changed_files, head_sha = excluded.head_sha, merged_at = excluded.merged_at`
+           changed_files = excluded.changed_files, head_sha = excluded.head_sha, merged_at = excluded.merged_at,
+           mergeable = excluded.mergeable, mergeable_checked_at = excluded.mergeable_checked_at`
       )
-      .run({ ticketId, repoId, ...info, draft: info.draft ? 1 : 0, autofix: autofix ? 1 : 0 })
+      .run({ ticketId, repoId, ...info, mergeable: info.mergeable ?? 'unknown', checkedAt: new Date().toISOString(), draft: info.draft ? 1 : 0, autofix: autofix ? 1 : 0 })
     return this.forTicket(ticketId).find((pr) => pr.repoId === repoId) as StoredPr
   }
 

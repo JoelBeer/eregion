@@ -334,7 +334,8 @@ export class GitLabHost implements GitHub {
       additions: 0,
       deletions: 0,
       changedFiles: Number(String(mr.changes_count ?? '0').replace(/\D/g, '')) || 0,
-      mergedAt: (mr.merged_at as string | null | undefined) ?? null
+      mergedAt: (mr.merged_at as string | null | undefined) ?? null,
+      mergeable: mr.has_conflicts === true ? 'conflicting' : mr.merge_status === 'can_be_merged' || mr.detailed_merge_status === 'mergeable' ? 'clean' : 'unknown'
     }
   }
 

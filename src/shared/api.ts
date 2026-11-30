@@ -6,7 +6,8 @@ import type { StageConfig } from './pipeline'
 import type { PipelineVersionSummary } from './pipelineDiff'
 import type { DiffFileContents, RepoDiff, TicketDetail, TicketOutputs } from './ticketDetail'
 import type { NavLocation, NavSettings, NavStatus, NavSymbol, NavTextMatch, NavWorkspaceSymbol } from './nav'
-import type { NewThread, RepoThreads, Review, ReviewEvent, ReviewRequest, ReviewSummary, StartReview } from './reviews'
+import type { InboxProject } from './inbox'
+import type { NewThread, PrCommentItem, RepoThreads, Review, ReviewEvent, ReviewRequest, ReviewSummary, StartReview } from './reviews'
 import type { Ticket, TicketCard } from './tickets'
 import type { AppInfo, ToolCheck } from './types'
 import type { EditorChoice, EditorInfo, OpenedInEditor } from './editors'
@@ -168,6 +169,18 @@ export interface EregionApi {
   submitReview(subject: string, repo: string, event: ReviewEvent, body: string): Promise<void>
   /** A comment on the PR's conversation, posted straight away. */
   addPrComment(subject: string, repo: string, body: string): Promise<void>
+  /** Asks GitHub about a ticket's open PRs now (merge state included), and replies on comments Build has dealt with. */
+  refreshPrs(ticketId: number): Promise<void>
+  /** Sends the ticket back to Build to resolve its PRs' merge conflicts with their base. */
+  resolveConflicts(ticketId: number): Promise<void>
+  /** The ticket's PRs' open inline review comments (unresolved threads), for the picker. */
+  listPrComments(ticketId: number): Promise<PrCommentItem[]>
+  /** Sends the ticket back to Build to act on the chosen PR comments, with your note on top. */
+  sendBackWithComments(ticketId: number, picks: { kind: 'thread'; id: string; repo: string }[], note: string): Promise<void>
+  /** Clears a Home row GitHub doesn't track (an approval you've seen). */
+  dismissInboxItem(key: string): Promise<void>
+  /** Home: what's waiting on you, per project. */
+  getInbox(): Promise<InboxProject[]>
   /** A repo's code navigation settings: on or off, which language server, and what runs before indexing. */
   getNavSettings(repoId: number): Promise<NavSettings>
   saveNavSettings(repoId: number, settings: Partial<NavSettings>): Promise<NavSettings>
@@ -325,6 +338,8 @@ export interface EregionApi {
   createChat(projectId: number, chat: NewChat): Promise<Chat>
   updateChat(chatId: number, patch: { title?: string; repoIds?: number[] }): Promise<Chat>
   deleteChat(chatId: number): Promise<void>
+  /** Deletes several chats at once (stopping any still running); returns how many were deleted. */
+  deleteChats(chatIds: number[]): Promise<number>
   /** Sends to the chat's live session, or starts (or resumes) one. */
   sendToChat(chatId: number, text: string, dictated: boolean): Promise<{ runId: number }>
   /**
@@ -393,6 +408,12 @@ export const API_METHODS = [
   'getTicketDiff',
   'getDiffFile',
   'setDiffViewed',
+  'refreshPrs',
+  'resolveConflicts',
+  'listPrComments',
+  'sendBackWithComments',
+  'dismissInboxItem',
+  'getInbox',
   'getNavSettings',
   'saveNavSettings',
   'navStatus',
@@ -507,6 +528,7 @@ export const API_METHODS = [
   'createChat',
   'updateChat',
   'deleteChat',
+  'deleteChats',
   'sendToChat',
   'sendTicketToForge',
   'getTicketPrs',
@@ -531,6 +553,7 @@ export type EregionEvent = { type: 'projects-changed' } | { type: 'project-chang
   | { type: 'forge-changed'; projectId: number }
   | { type: 'reviews-changed'; projectId: number }
   | { type: 'nav-changed' }
+  | { type: 'inbox-changed' }
   | { type: 'notice'; title: string; body: string }
 
 export interface EregionBridge extends EregionApi {

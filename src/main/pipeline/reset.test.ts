@@ -126,7 +126,7 @@ describe.skipIf(process.platform === 'win32')('Reset to Plan', () => {
     expect(git(repo.origin, 'log', '--format=%s', `refs/heads/${branch}`).split('\n')).toHaveLength(2)
 
     // Once a PR exists, the work is for reviewers to see: no reset.
-    backend.prs.save(ticket.id, (await api.getProject(project.id)).repos[0].id, { id: 'pr-1', number: 1, url: 'https://github.com/me/app/pull/1', title: 'WM-1', draft: true, state: 'open', base: 'main', branch, headSha: 'abc', additions: 1, deletions: 0, changedFiles: 1, mergedAt: null }, true)
+    backend.prs.save(ticket.id, (await api.getProject(project.id)).repos[0].id, { id: 'pr-1', number: 1, url: 'https://github.com/me/app/pull/1', title: 'WM-1', draft: true, state: 'open', base: 'main', branch, headSha: 'abc', additions: 1, deletions: 0, changedFiles: 1, mergedAt: null, mergeable: 'clean' }, true)
     await expect(api.resetToPlan(ticket.id)).rejects.toThrow('can no longer be reset')
   })
 })

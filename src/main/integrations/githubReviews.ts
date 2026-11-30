@@ -43,7 +43,7 @@ function prState(state: string): 'open' | 'merged' | 'closed' {
 
 const THREAD_FIELDS = `
   id isResolved isOutdated path line startLine originalLine diffSide subjectType viewerCanReply viewerCanResolve viewerCanUnresolve
-  comments(first: 100) { nodes { id body createdAt url state diffHunk viewerDidAuthor author { login } } }`
+  comments(first: 100) { nodes { id body createdAt url state diffHunk viewerDidAuthor author { login } pullRequestReview { id } } }`
 
 const CONVERSATION = `
 query($owner: String!, $name: String!, $number: Int!, $after: String) {
@@ -87,6 +87,7 @@ interface CommentNode {
   diffHunk?: string
   viewerDidAuthor?: boolean
   author: { login: string } | null
+  pullRequestReview?: { id: string } | null
 }
 
 interface ThreadNode {
@@ -143,6 +144,7 @@ function toThread(node: ThreadNode): ReviewThread {
     canReply: node.viewerCanReply,
     canResolve: node.viewerCanResolve,
     canUnresolve: node.viewerCanUnresolve,
+    reviewId: node.comments.nodes[0]?.pullRequestReview?.id ?? null,
     comments: node.comments.nodes.map(
       (comment): ReviewComment => ({
         id: comment.id,
@@ -226,8 +228,10 @@ export class GitHubReviews {
       pendingReviewId: pr.pending.nodes.find((review) => review.author?.login === viewer)?.id ?? null,
       threads,
       comments: pr.comments.nodes.map((comment): ConversationComment => ({ id: comment.id, author: comment.author?.login ?? GHOST, body: comment.body, createdAt: comment.createdAt, url: comment.url })),
+      // Every submitted review, including ones that only left line comments; the conversation shows the ones with
+      // something to say, and Home counts each one's open comments.
       reviews: pr.reviews.nodes
-        .filter((review) => review.state !== 'PENDING' && review.submittedAt && (review.body.trim() || review.state !== 'COMMENTED'))
+        .filter((review) => review.state !== 'PENDING' && review.submittedAt)
         .map((review): ReviewSubmission => ({ id: review.id, author: review.author?.login ?? GHOST, state: review.state as ReviewSubmission['state'], body: review.body, submittedAt: review.submittedAt as string, url: review.url }))
     }
   }

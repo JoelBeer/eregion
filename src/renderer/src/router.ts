@@ -17,12 +17,13 @@ export const TICKET_TABS = ['conversation', 'outputs', 'diff', 'log'] as const
 export type TicketTab = (typeof TICKET_TABS)[number]
 
 export type Route =
+  | { name: 'home' }
   | { name: 'welcome' }
   | { name: 'projects' }
   | { name: 'new-project' }
   | { name: 'setup'; projectId: number; step: SetupStep }
   | { name: 'board'; projectId: number }
-  | { name: 'ticket'; projectId: number; ticketId: number; tab: TicketTab }
+  | { name: 'ticket'; projectId: number; ticketId: number; tab: TicketTab; thread?: string | null }
   | { name: 'settings'; tab: string }
   | { name: 'costs'; projectId: number }
   | { name: 'forge'; projectId: number; chatId: number | null }
@@ -31,7 +32,8 @@ export type Route =
   | { name: 'crew'; view: 'list' | 'new' | 'catalogue' | 'edit'; id: number | null }
 
 export function parseRoute(hash: string): Route {
-  const parts = hash.replace(/^#\/?/, '').split('/').filter(Boolean)
+  // What follows a ? is for the screen itself (Send to Build's preselected comments), not the route.
+  const parts = hash.replace(/^#\/?/, '').split('?')[0].split('/').filter(Boolean)
   const id = Number(parts[1])
   switch (parts[0]) {
     case 'projects':
@@ -49,7 +51,7 @@ export function parseRoute(hash: string): Route {
       if (Number.isInteger(id) && parts[2] === 'forge') return { name: 'forge', projectId: id, chatId: Number.isInteger(Number(parts[3])) && parts[3] ? Number(parts[3]) : null }
       if (Number.isInteger(id) && parts[2] === 'tickets' && Number.isInteger(Number(parts[3]))) {
         const tab = TICKET_TABS.includes(parts[4] as TicketTab) ? (parts[4] as TicketTab) : 'conversation'
-        return { name: 'ticket', projectId: id, ticketId: Number(parts[3]), tab }
+        return { name: 'ticket', projectId: id, ticketId: Number(parts[3]), tab, thread: tab === 'diff' && parts[5] ? decodeURIComponent(parts[5]) : null }
       }
       return { name: 'projects' }
     case 'settings':
@@ -62,12 +64,14 @@ export function parseRoute(hash: string): Route {
     case 'welcome':
       return { name: 'welcome' }
     default:
-      return { name: 'projects' }
+      return { name: 'home' }
   }
 }
 
 export function href(route: Route): string {
   switch (route.name) {
+    case 'home':
+      return '#/home'
     case 'welcome':
       return '#/welcome'
     case 'projects':
@@ -79,7 +83,7 @@ export function href(route: Route): string {
     case 'board':
       return `#/projects/${route.projectId}/board`
     case 'ticket':
-      return `#/projects/${route.projectId}/tickets/${route.ticketId}/${route.tab}`
+      return `#/projects/${route.projectId}/tickets/${route.ticketId}/${route.tab}${route.tab === 'diff' && route.thread ? `/${encodeURIComponent(route.thread)}` : ''}`
     case 'settings':
       return `#/settings/${route.tab}`
     case 'costs':

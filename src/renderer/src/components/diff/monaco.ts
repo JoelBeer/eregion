@@ -23,6 +23,7 @@ import 'monaco-editor/features/referenceSearch/register'
 import 'monaco-editor/features/quickOutline/register'
 import 'monaco-editor/languages/definitions/register.all'
 import EditorWorker from 'monaco-editor/editor/editor.worker?worker'
+import { onThemeChange } from '../../theme'
 
 self.MonacoEnvironment = { getWorker: () => new EditorWorker() }
 
@@ -36,15 +37,30 @@ function token(name: string, fallback: string): string {
 
 let themed = false
 
-/** The code theme from the design tokens: the same dark forge background and add/remove colours as the terminal. */
+/**
+ * The code theme from the design tokens: the dark code background and the add/remove colours, in both app themes.
+ * Made again when the app's theme changes, since the tokens' values do.
+ */
 export function ensureTheme(): void {
   if (themed) return
   themed = true
+  defineTheme()
+  onThemeChange(() => {
+    // The new tokens apply once the document has restyled.
+    requestAnimationFrame(() => {
+      defineTheme()
+      monaco.editor.setTheme(THEME)
+    })
+  })
+}
+
+function defineTheme(): void {
   const background = token('--forge-900', '#052E45')
   const text = token('--term-text', '#D6ECEF')
   const dim = token('--term-dim', '#7FA9B1')
   const add = token('--term-add', '#9FE8D8')
   const del = token('--term-del', '#FFB4A8')
+  const region = token('--code-region-bg', '#0A3D5A')
   monaco.editor.defineTheme(THEME, {
     base: 'vs-dark',
     inherit: true,
@@ -64,7 +80,7 @@ export function ensureTheme(): void {
       'diffEditor.removedTextBackground': `${del}40`,
       'diffEditorGutter.insertedLineBackground': `${add}33`,
       'diffEditorGutter.removedLineBackground': `${del}33`,
-      'diffEditor.unchangedRegionBackground': '#0A3D5A',
+      'diffEditor.unchangedRegionBackground': region,
       'diffEditor.unchangedRegionForeground': dim,
       'diffEditor.unchangedCodeBackground': '#00000000',
       'diffEditor.diagonalFill': '#FFFFFF14'

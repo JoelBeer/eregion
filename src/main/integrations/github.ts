@@ -21,6 +21,17 @@ export interface PrInfo {
   deletions: number
   changedFiles: number
   mergedAt: string | null
+  /** Whether GitHub can merge it as it is: conflicting with its base, clean, or not worked out yet. */
+  mergeable: Mergeable
+}
+
+export type Mergeable = 'clean' | 'conflicting' | 'unknown'
+
+/** GitHub's `mergeable` and `mergeStateStatus` as one answer. A dirty merge state is a conflict too. */
+export function mergeableFrom(mergeable: string | undefined, mergeState: string | undefined): Mergeable {
+  if (mergeable === 'CONFLICTING' || mergeState === 'DIRTY') return 'conflicting'
+  if (mergeable === 'MERGEABLE') return 'clean'
+  return 'unknown'
 }
 
 /**
@@ -142,8 +153,8 @@ export class GhCli implements GitHub {
   }
 
   async viewPr(runner: Runner, cwd: string, url: string): Promise<PrInfo> {
-    const out = await this.gh(runner, cwd, ['pr', 'view', url, '--json', 'id,number,url,title,isDraft,state,baseRefName,headRefName,headRefOid,additions,deletions,changedFiles,mergedAt'])
-    const pr = JSON.parse(out) as { id: string; number: number; url: string; title: string; isDraft: boolean; state: string; baseRefName: string; headRefName: string; headRefOid: string; additions: number; deletions: number; changedFiles: number; mergedAt: string | null }
+    const out = await this.gh(runner, cwd, ['pr', 'view', url, '--json', 'id,number,url,title,isDraft,state,baseRefName,headRefName,headRefOid,additions,deletions,changedFiles,mergedAt,mergeable,mergeStateStatus'])
+    const pr = JSON.parse(out) as { id: string; number: number; url: string; title: string; isDraft: boolean; state: string; baseRefName: string; headRefName: string; headRefOid: string; additions: number; deletions: number; changedFiles: number; mergedAt: string | null; mergeable?: string; mergeStateStatus?: string }
     return {
       id: pr.id,
       number: pr.number,
@@ -157,7 +168,8 @@ export class GhCli implements GitHub {
       additions: pr.additions,
       deletions: pr.deletions,
       changedFiles: pr.changedFiles,
-      mergedAt: pr.mergedAt || null
+      mergedAt: pr.mergedAt || null,
+      mergeable: mergeableFrom(pr.mergeable, pr.mergeStateStatus)
     }
   }
 

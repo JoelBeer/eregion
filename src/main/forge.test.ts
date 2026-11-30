@@ -59,4 +59,32 @@ describe.skipIf(process.platform === 'win32')('Forge', () => {
     expect(await api.listChats(project.id)).toEqual([])
     await backend.shutdown()
   }, 60_000)
+
+  it('deletes several chats at once, stopping a live one, and leaves the rest', async () => {
+    const events: string[] = []
+    const backend: Backend = createBackend(
+      openDatabase(':memory:'),
+      { appVersion: '0.1.0', databasePath: ':memory:', pickFolder: async () => null, pickSaveFile: async () => null, pickOpenFile: async () => null, openExternal: async () => undefined, emit: (event) => events.push(event.type) },
+      { agentCommand: () => FAKE, workspaceRoot: await mkdtemp(join(tmpdir(), 'eregion-forge-')) }
+    )
+    const { api } = backend
+    const repo = await makeRepo({ 'README.md': 'app' })
+    const project = await api.createProject('Word Magic')
+    const other = await api.createProject('Other')
+    for (const id of [project.id, other.id]) await api.addRepo(id, { name: `app-${id}`, path: repo.clone, runtime: 'native', defaultBranch: 'main' })
+    const make = (projectId: number) => api.createChat(projectId, { crewId: null, adapter: 'claude-code', model: 'claude-haiku-5-5', repoIds: [] })
+    const [one, two, keep] = [await make(project.id), await make(project.id), await make(project.id)]
+    const elsewhere = await make(other.id)
+    const { runId } = await api.sendToChat(two.id, 'Still going?', false)
+    await until(() => backend.agents.liveState(runId), (state) => state === 'waiting')
+
+    events.length = 0
+    expect(await api.deleteChats([one.id, two.id, elsewhere.id, one.id, 999])).toBe(3)
+    await until(() => backend.agents.liveState(runId), (state) => state === null)
+    expect((await api.listChats(project.id)).map((chat) => chat.id)).toEqual([keep.id])
+    expect(await api.listChats(other.id)).toEqual([])
+    expect(events.filter((type) => type === 'forge-changed')).toHaveLength(2)
+    expect(await api.deleteChats([])).toBe(0)
+    await backend.shutdown()
+  }, 60_000)
 })

@@ -7,7 +7,7 @@ import { Logo, NavIcon, type IconName } from './icons'
 import { hasTitleBar } from './TitleBar'
 import { ProjectBadge } from './ui'
 
-export type NavId = 'board' | 'reviews' | 'crew' | 'forge' | 'pipeline' | 'costs' | 'projects' | 'settings'
+export type NavId = 'home' | 'board' | 'reviews' | 'crew' | 'forge' | 'pipeline' | 'costs' | 'projects' | 'settings'
 
 interface NavItem {
   id: NavId
@@ -17,6 +17,7 @@ interface NavItem {
 }
 
 const NAV: NavItem[] = [
+  { id: 'home', label: 'Home', icon: 'home', route: () => ({ name: 'home' }) },
   { id: 'board', label: 'Board', icon: 'board', route: (id) => (id ? { name: 'board', projectId: id } : null) },
   { id: 'reviews', label: 'Reviews', icon: 'reviews', route: (id) => (id ? { name: 'reviews', projectId: id } : null) },
   { id: 'crew', label: 'Crew', icon: 'crew', route: () => ({ name: 'crew', view: 'list', id: null }) },

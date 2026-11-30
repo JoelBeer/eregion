@@ -4,7 +4,7 @@ import type { DiffFile, DiffStatus, RepoDiff, ViewedState } from '@shared/ticket
 
 export const STATUS_LETTER: Record<DiffStatus, string> = { added: 'A', modified: 'M', deleted: 'D', renamed: 'R' }
 const STATUS_NAME: Record<DiffStatus, string> = { added: 'Added', modified: 'Changed', deleted: 'Deleted', renamed: 'Renamed' }
-const STATUS_COLOUR: Record<DiffStatus, string> = { added: 'var(--primary-700)', modified: 'var(--ink-600)', deleted: 'var(--red-700, #B42318)', renamed: '#2F6F8F' }
+const STATUS_COLOUR: Record<DiffStatus, string> = { added: 'var(--primary-700)', modified: 'var(--ink-600)', deleted: 'var(--red-700, #B42318)', renamed: 'var(--info-text)' }
 
 export function fileKey(repo: string, path: string): string {
   return `${repo}/${path}`
@@ -18,8 +18,6 @@ interface Props {
   /** Repos whose Generated group is open. */
   generatedOpen: Set<string>
   onToggleGenerated(repo: string): void
-  /** Shown beside each repo's name (Open in editor). */
-  repoActions?: (repo: RepoDiff) => ReactNode
   /** Open comment threads per file. */
   commentCounts?: Map<string, number>
 }
@@ -62,8 +60,8 @@ function FileRow({ repo, file, label, depth, viewed, selected, onSelect, comment
       <span className="mono" style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
         {label}
       </span>
-      {comments > 0 && <span title={`${comments} open comment thread${comments === 1 ? '' : 's'}`} style={{ fontSize: 11, color: '#2F6F8F' }}>💬{comments}</span>}
-      {file.fixes.length > 0 && <span title="Fixes a review issue" style={{ fontSize: 11, color: '#2F6F8F' }}>⚑</span>}
+      {comments > 0 && <span title={`${comments} open comment thread${comments === 1 ? '' : 's'}`} style={{ fontSize: 11, color: 'var(--info-text)' }}>💬{comments}</span>}
+      {file.fixes.length > 0 && <span title="Fixes a review issue" style={{ fontSize: 11, color: 'var(--info-text)' }}>⚑</span>}
       <span className="mono" style={{ fontSize: 11, color: 'var(--primary-700)' }}>+{file.additions}</span>
       <span className="mono" style={{ fontSize: 11, color: 'var(--red-700, #B42318)' }}>−{file.deletions}</span>
     </button>
@@ -105,7 +103,7 @@ function FolderContents({ folder, depth, row }: { folder: TreeFolder<DiffFile>; 
  * The changed files of each repo: Start here (from the reviewer notes), the rest by folder, Safe to skim, and
  * Generated, which starts collapsed.
  */
-export function FileTree({ repos, viewed, selected, onSelect, generatedOpen, onToggleGenerated, repoActions, commentCounts }: Props): ReactElement {
+export function FileTree({ repos, viewed, selected, onSelect, generatedOpen, onToggleGenerated, commentCounts }: Props): ReactElement {
   return (
     <nav aria-label="Changed files" style={{ display: 'flex', flexDirection: 'column', gap: 2, padding: '4px 4px 16px' }}>
       {repos.map((repo) => {
@@ -122,7 +120,6 @@ export function FileTree({ repos, viewed, selected, onSelect, generatedOpen, onT
                 {repo.base} … {repo.branch}
               </span>
             </div>
-            {repoActions && repo.files.length > 0 && <div style={{ padding: '2px 8px 4px' }}>{repoActions(repo)}</div>}
             {repo.error && <span className="error-text" style={{ padding: '0 8px' }}>{repo.error}</span>}
             {!repo.error && repo.files.length === 0 && <span className="muted" style={{ padding: '0 8px', fontSize: 13 }}>No changes compared with {repo.base}.</span>}
             {groups.startHere.length > 0 && (

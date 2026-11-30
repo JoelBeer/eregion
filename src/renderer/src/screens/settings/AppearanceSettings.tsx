@@ -1,0 +1,63 @@
+import type { ReactElement } from 'react'
+import { useThemeChoice, type ThemeChoice } from '../../theme'
+
+const CHOICES: { id: ThemeChoice; label: string; detail: string }[] = [
+  { id: 'light', label: 'Light', detail: 'Light screens, with the agent conversation on a light panel.' },
+  { id: 'dark', label: 'Dark', detail: 'Dark screens throughout, easier on the eyes at night.' },
+  { id: 'system', label: 'Match the system', detail: "Light or Dark, following your computer's setting as it changes." }
+]
+
+/** The app's theme: Light, Dark, or following the system. Code views stay dark in both. */
+export function AppearanceSettings(): ReactElement {
+  const [choice, setChoice] = useThemeChoice()
+  return (
+    <section className="panel" aria-label="Theme" style={{ gap: 12 }}>
+      <h2 style={{ fontSize: 17 }}>Theme</h2>
+      <div role="radiogroup" aria-label="Theme" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
+        {CHOICES.map((option) => (
+          <label
+            key={option.id}
+            style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 12, borderRadius: 12, cursor: 'pointer', border: `2px solid ${choice === option.id ? 'var(--primary-600)' : 'var(--border-200)'}`, background: 'var(--surface-0)' }}
+          >
+            <Preview theme={option.id} />
+            <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <input type="radio" name="theme" checked={choice === option.id} onChange={() => setChoice(option.id)} />
+              <strong>{option.label}</strong>
+            </span>
+            <span className="muted" style={{ fontSize: 13 }}>
+              {option.detail}
+            </span>
+          </label>
+        ))}
+      </div>
+      <span className="muted" style={{ fontSize: 13 }}>
+        Diffs and other code stay on a dark background in both themes.
+      </span>
+    </section>
+  )
+}
+
+/** A small picture of the theme: a sidebar, a card, and a line of text. */
+function Preview({ theme }: { theme: ThemeChoice }): ReactElement {
+  const swatch = (dark: boolean): ReactElement => (
+    <span style={{ display: 'flex', flex: 1, height: 56, borderRadius: 8, overflow: 'hidden', border: '1px solid var(--border-200)', background: dark ? '#0d161e' : '#eaf8fb' }}>
+      <span style={{ width: 16, background: dark ? '#0d2533' : '#0b6594' }} />
+      <span style={{ flex: 1, margin: 8, borderRadius: 6, background: dark ? '#15202a' : '#ffffff', display: 'flex', flexDirection: 'column', gap: 4, padding: 6 }}>
+        <span style={{ height: 4, width: '70%', borderRadius: 2, background: dark ? '#e4edf2' : '#12263a' }} />
+        <span style={{ height: 4, width: '45%', borderRadius: 2, background: dark ? '#9db0bd' : '#4d5b6e' }} />
+      </span>
+    </span>
+  )
+  return (
+    <span style={{ display: 'flex', gap: 4 }}>
+      {theme === 'system' ? (
+        <>
+          {swatch(false)}
+          {swatch(true)}
+        </>
+      ) : (
+        swatch(theme === 'dark')
+      )}
+    </span>
+  )
+}

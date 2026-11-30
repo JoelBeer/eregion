@@ -1,0 +1,92 @@
+/*
+ * Themes. Light is the design system's own (tokens.css); Dark redefines the same tokens, so everything that uses
+ * them follows. The dark values were made in Eregion and belong in the design system's tokens.json; until they're
+ * there, they live here. A few tokens the screens need that the design system doesn't have yet (info text, the
+ * neutral chip, the conversation's colours) are defined for both themes below.
+ */
+
+:root {
+  color-scheme: light;
+  --info-text: #2f6f8f;
+  --neutral-bg: #f0f4f5;
+  --ok-text: #1f7a5a;
+  /* The agent conversation: a light panel in Light, a dark one in Dark. */
+  --chat-bg: var(--surface-0);
+  --chat-head-bg: var(--surface-25);
+  --chat-border: var(--border-200);
+  --chat-text: var(--ink-900);
+  --chat-dim: var(--ink-600);
+  --chat-accent: var(--primary-600);
+  --chat-user-bg: var(--primary-50);
+  --chat-code-bg: var(--surface-25);
+  --chat-rule: var(--divider-100);
+  /* Code views (diffs, patches, outputs) stay dark in both themes. */
+  --code-bg: var(--forge-900);
+  --code-region-bg: #0a3d5a;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --forge-900: #071722;
+  --forge-800: #0d2533;
+  --forge-700: #133447;
+  --forge-600: #1f5878;
+  --primary-700: #8acff0;
+  --primary-600: #2a8cc4;
+  --primary-100: #1a4157;
+  --primary-50: #13303f;
+  --accent-400: #76e1ef;
+  --aqua-400: #76e1ef;
+  --aqua-100: #164650;
+  --aqua-50: #11363f;
+  --surface-0: #15202a;
+  --surface-50: #0d161e;
+  --surface-25: #1a2733;
+  --border-200: #2a3a48;
+  --border-300: #375062;
+  --divider-100: #233240;
+  --ink-900: #e4edf2;
+  --ink-600: #9db0bd;
+  --ink-on-forge: #d2e8f2;
+  --ink-deep: #e4edf2;
+  --amber-100: #3a2b0f;
+  --amber-800: #f4c46b;
+  --amber-400: #f2c46d;
+  --red-100: #3a1a17;
+  --red-700: #ff8f84;
+  --indigo-100: #1c2440;
+  --indigo-800: #afbdf2;
+  --crew-ember-tint: #3a2618;
+  --crew-teal-tint: #13332f;
+  --crew-periwinkle-tint: #1f2742;
+  --crew-brass-tint: #36301a;
+  --crew-sky-tint: #15303e;
+  --crew-rose-tint: #3b1f29;
+  --crew-moss-tint: #23331a;
+  --crew-lilac-tint: #2c2240;
+  --nav-active-bg: #1e3a4d;
+  --nav-active-text: #ffffff;
+  --chip-text: #cdeff6;
+  --info-text: #8fd3e8;
+  --neutral-bg: #233240;
+  --ok-text: #6fd8b0;
+  --chat-bg: #111b24;
+  --chat-head-bg: var(--surface-25);
+  --chat-user-bg: #1b3445;
+  --chat-code-bg: #0d161e;
+  --code-region-bg: #10283a;
+}
+
+/* The design system's primary button darkens on hover; in Dark that colour is a light text blue, so it lightens instead. */
+:root[data-theme='dark'] .er-btn-primary:hover {
+  background: #3a9ad0;
+  border-color: #3a9ad0;
+}
+
+/* The design system's info and neutral chips, on the theme's colours. */
+.er-chip-info {
+  color: var(--info-text);
+}
+.er-chip-neutral {
+  background: var(--neutral-bg);
+}

@@ -1,10 +1,22 @@
 import type { ReactElement, ReactNode } from 'react'
 
-/** Bold and inline code inside a line. */
+/** Inline code, bold, italics and links inside a line. Links open in the browser. */
 function inline(text: string): ReactNode[] {
-  return text.split(/(`[^`]+`|\*\*[^*]+\*\*)/g).map((part, index) => {
+  return text.split(/(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\([^)\s]+\)|(?<![\w*])\*[^*\s][^*]*\*(?![\w*])|(?<!\w)_[^_\s][^_]*_(?!\w))/g).map((part, index) => {
     if (part.startsWith('`') && part.endsWith('`') && part.length > 1) return <code key={index} className="mono">{part.slice(1, -1)}</code>
     if (part.startsWith('**') && part.endsWith('**')) return <strong key={index}>{part.slice(2, -2)}</strong>
+    const link = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(part)
+    if (link) {
+      const url = link[2]
+      return /^https?:\/\//.test(url) ? (
+        <a key={index} href={url} onClick={(event) => (event.preventDefault(), void window.eregion.openExternal(url))}>
+          {link[1]}
+        </a>
+      ) : (
+        link[1]
+      )
+    }
+    if ((part.startsWith('*') && part.endsWith('*') && part.length > 2) || (part.startsWith('_') && part.endsWith('_') && part.length > 2)) return <em key={index}>{part.slice(1, -1)}</em>
     return part
   })
 }

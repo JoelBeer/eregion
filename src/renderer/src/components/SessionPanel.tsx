@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactElement, type ReactNode } from 'react'
 import type { AgentEvent } from '@shared/agent'
 import { conversationBlocks, describeTools, type ConversationBlock, type ToolCall } from '@shared/conversation'
 import { agentName, useConnectors } from '../agents'
 import type { CrewMember, RunView } from '@shared/runs'
 import { NavIcon } from './icons'
+import { Markdown } from './Markdown'
+import { useTheme } from '../theme'
 import { CrewAvatar } from './RobotAvatar'
 import { Chip } from './ui'
 import { HOLD_TO_TALK } from '@shared/voice'
@@ -34,15 +36,6 @@ export function useRun(runId: number | null): RunView | null {
   return view
 }
 
-function Line({ kind, children, tag }: { kind: 'agent' | 'user' | 'tool' | 'system' | 'error'; children: ReactNode; tag?: string }): ReactElement {
-  return (
-    <div className={`er-line-${kind}`}>
-      {children}
-      {tag && <span className="er-tag">{tag}</span>}
-    </div>
-  )
-}
-
 /** Seconds since a moment, ticking once a second while `on`. */
 function useSeconds(since: number, on: boolean): number {
   const [now, setNow] = useState(() => Date.now())
@@ -67,58 +60,89 @@ function callState(call: ToolCall, live: boolean): CallState {
 
 function Mark({ state }: { state: CallState }): ReactElement {
   if (state === 'running') return <span className="er-spinner er-spinner-xs" role="img" aria-label="Running" />
-  if (state === 'ok') return <span className="er-tool-mark add" aria-label="Done">✓</span>
-  if (state === 'failed') return <span className="er-tool-mark del" aria-label="Failed">✕</span>
-  return <span className="er-tool-mark" aria-label="Didn't finish">–</span>
+  if (state === 'ok') return <span className="er-call-mark ok" aria-label="Done">✓</span>
+  if (state === 'failed') return <span className="er-call-mark failed" aria-label="Failed">✕</span>
+  return <span className="er-call-mark" aria-label="Didn't finish">–</span>
 }
 
-/** One call in an opened group: what it ran, and its output on a click. */
+/** One command or tool call under a step: what it ran, and its output on a click. */
 function Call({ call, state }: { call: ToolCall; state: CallState }): ReactElement {
   const [open, setOpen] = useState(false)
   const output = call.result?.output.trim() ?? ''
   return (
-    <div className="er-tool-call">
-      <button type="button" className="er-tool-row" aria-expanded={output ? open : undefined} disabled={!output} onClick={() => setOpen(!open)}>
-        <span className="er-tool-chevron" aria-hidden>{output ? '›' : ''}</span>
+    <div className="er-call">
+      <button type="button" className="er-call-row" aria-expanded={output ? open : undefined} disabled={!output} onClick={() => setOpen(!open)}>
         <Mark state={state} />
-        <span className="er-tool-summary">{call.summary}</span>
-        {state === 'unfinished' && <span className="er-tool-note">didn't finish</span>}
+        <span className="er-call-summary">{call.summary}</span>
+        {state === 'unfinished' && <span className="er-call-note">didn't finish</span>}
+        {output && <span className={`er-chevron${open ? ' open' : ''}`} aria-hidden>›</span>}
       </button>
-      {open && output && <pre className="er-tool-output">{output}</pre>}
+      {open && output && <pre className="er-call-output">{output}</pre>}
     </div>
   )
 }
 
+/** Whether a click on a step was meant for something inside it (a link, a code block, or selecting text). */
+function clickedInside(event: MouseEvent<HTMLElement>): boolean {
+  if (window.getSelection()?.toString()) return true
+  return Boolean((event.target as HTMLElement).closest('a, button, pre, code, input, textarea'))
+}
+
 /**
- * The tool calls between two things the agent said, folded to one line: what they did, which one is running
- * and for how long, and how many failed. Opens to each call, and each call to its output.
+ * One step of the agent's work: what it said (as Markdown), with the commands it ran for it folded into the step
+ * itself. Clicking the step opens its commands, each of which opens to its output. The dot says how the step's
+ * commands went: running, done, or a failure.
  */
-function ToolGroup({ tools, live }: { tools: ToolCall[]; live: (call: ToolCall) => boolean }): ReactElement {
+function Step({ text, tools, live }: { text: string | null; tools: ToolCall[]; live: (call: ToolCall) => boolean }): ReactElement {
   const [open, setOpen] = useState(false)
   const states = tools.map((call) => callState(call, live(call)))
   const running = tools.find((_, index) => states[index] === 'running')
   const failed = states.filter((state) => state === 'failed').length
   const unfinished = states.filter((state) => state === 'unfinished').length
-  // How long the running call has been going, counted from when this view first saw it running.
   const [since, setSince] = useState(() => Date.now())
   useEffect(() => setSince(Date.now()), [running?.id])
   const seconds = useSeconds(since, Boolean(running))
+  const hasTools = tools.length > 0
+  const state = running ? 'running' : failed > 0 ? 'failed' : 'done'
+  const toggle = (): void => setOpen((value) => !value)
   return (
-    <div className="er-tools">
-      <button type="button" className="er-tool-row" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className={`er-tool-chevron${open ? ' open' : ''}`} aria-hidden>›</span>
-        <Mark state={running ? 'running' : failed > 0 ? 'failed' : unfinished > 0 ? 'unfinished' : 'ok'} />
-        <span>{describeTools(tools)}</span>
-        {failed > 0 && <span className="del">· {failed} failed</span>}
-        {unfinished > 0 && !running && <span className="er-tool-note">· {unfinished} didn't finish</span>}
-        {running && (
-          <span className="er-tool-now">
-            · {running.summary} · {duration(seconds)}
-          </span>
-        )}
-      </button>
+    <div className={`er-turn${hasTools ? ' has-tools' : ''}${open ? ' open' : ''}`}>
+      <div
+        className="er-turn-head"
+        role={hasTools ? 'button' : undefined}
+        tabIndex={hasTools ? 0 : undefined}
+        aria-expanded={hasTools ? open : undefined}
+        title={hasTools ? (open ? 'Hide what it ran' : 'Show what it ran') : undefined}
+        onClick={(event) => hasTools && !clickedInside(event) && toggle()}
+        onKeyDown={(event) => {
+          if (hasTools && (event.key === 'Enter' || event.key === ' ') && event.target === event.currentTarget) {
+            event.preventDefault()
+            toggle()
+          }
+        }}
+      >
+        <span className={`er-turn-dot ${state}`} aria-hidden>
+          {running && <span className="er-spinner er-spinner-xs" />}
+        </span>
+        <div className="er-turn-body">
+          {text ? <Markdown source={text} /> : <span className="er-turn-quiet">{describeTools(tools)}</span>}
+          {hasTools && (
+            <span className="er-turn-meta">
+              <span className={`er-chevron${open ? ' open' : ''}`} aria-hidden>›</span>
+              {text && <span>{describeTools(tools)}</span>}
+              {failed > 0 && <span className="failed">{failed} failed</span>}
+              {unfinished > 0 && !running && <span>{unfinished} didn't finish</span>}
+              {running && (
+                <span className="er-turn-now">
+                  {running.summary} · {duration(seconds)}
+                </span>
+              )}
+            </span>
+          )}
+        </div>
+      </div>
       {open && (
-        <div className="er-tool-list">
+        <div className="er-turn-calls">
           {tools.map((call, index) => (
             <Call key={call.id || index} call={call} state={states[index]} />
           ))}
@@ -128,32 +152,34 @@ function ToolGroup({ tools, live }: { tools: ToolCall[]; live: (call: ToolCall) 
   )
 }
 
-/** What the agent said, each with the work it did folded under it, and your messages and Eregion's in between. */
+/** What the agent did, step by step, with your messages and Eregion's notes in between. */
 function renderBlocks(blocks: ConversationBlock[], live: (call: ToolCall) => boolean): ReactElement[] {
   return blocks.map((block) => {
     switch (block.kind) {
       case 'say':
+        return <Step key={block.key} text={block.text} tools={block.tools} live={live} />
+      case 'tools':
+        return <Step key={block.key} text={null} tools={block.tools} live={live} />
+      case 'user': {
+        const tag = [block.dictated ? 'dictated' : null, block.delivery === 'queue' ? 'queued' : block.delivery === 'now' ? 'sent now' : null].filter(Boolean).join(' · ')
         return (
-          <div key={block.key} className="er-said-block">
-            <Line kind="agent">
-              <span style={{ whiteSpace: 'pre-wrap' }}>{block.text}</span>
-            </Line>
-            {block.tools.length > 0 && <ToolGroup tools={block.tools} live={live} />}
+          <div key={block.key} className="er-msg-user">
+            <div className="er-msg-user-text">{block.text}</div>
+            {tag && <span className="er-msg-tag">{tag}</span>}
           </div>
         )
-      case 'tools':
-        return <ToolGroup key={block.key} tools={block.tools} live={live} />
-      case 'user':
+      }
+      case 'error':
         return (
-          <Line key={block.key} kind="user" tag={[block.dictated ? 'dictated' : null, block.delivery === 'queue' ? 'queued' : block.delivery === 'now' ? 'sent now' : null].filter(Boolean).join(' · ') || undefined}>
-            <span style={{ whiteSpace: 'pre-wrap' }}>{block.text}</span>
-          </Line>
+          <div key={block.key} className="er-msg-error">
+            {block.text}
+          </div>
         )
       default:
         return (
-          <Line key={block.key} kind={block.kind}>
+          <div key={block.key} className="er-msg-system">
             {block.text}
-          </Line>
+          </div>
         )
     }
   })
@@ -163,7 +189,7 @@ function renderBlocks(blocks: ConversationBlock[], live: (call: ToolCall) => boo
 function Working({ name, lastAt }: { name: string; lastAt: number }): ReactElement {
   const seconds = useSeconds(lastAt, true)
   return (
-    <div className="er-line-working">
+    <div className="er-working">
       <span className="er-spinner er-spinner-xs" aria-hidden />
       <span>
         {name} is working{seconds >= 10 ? ` · last update ${duration(seconds)} ago` : ''}
@@ -218,6 +244,7 @@ export function SessionPanel({ crew, view, stageLabel, path, placeholder, minHei
   const fitAfterDictation = useRef(false)
   const voice = useVoice()
   const connectors = useConnectors()
+  const theme = useTheme()
 
   const send = async (delivery: 'now' | 'queue', text = draft.trim(), byVoice = dictated): Promise<void> => {
     if (!text || (!view && !onSend)) return
@@ -291,20 +318,20 @@ export function SessionPanel({ crew, view, stageLabel, path, placeholder, minHei
             : `Messages wait until ${name}'s current run ends`
 
   return (
-    <section className="er-session" aria-label={`${name}'s session`} style={{ width: '100%' }}>
-      <div className="er-session-head">
-        <CrewAvatar member={crew} size={26} onDark />
-        <span className="er-session-name">{name}</span>
-        <span>{[crew ? agentName(connectors, crew.adapter) : null, view?.run.model ?? crew?.model].filter(Boolean).join(' · ')}</span>
-        <Chip tone="forge">{stageLabel}</Chip>
-        {path && <span className="er-session-path">{path}</span>}
+    <section className="er-chat" aria-label={`${name}'s session`} style={{ width: '100%' }}>
+      <div className="er-chat-head">
+        <CrewAvatar member={crew} size={26} onDark={theme === 'dark'} />
+        <span className="er-chat-name">{name}</span>
+        <span className="er-chat-dim">{[crew ? agentName(connectors, crew.adapter) : null, view?.run.model ?? crew?.model].filter(Boolean).join(' · ')}</span>
+        <Chip tone="info">{stageLabel}</Chip>
+        {path && <span className="er-chat-path">{path}</span>}
       </div>
-      <div ref={body} className="er-session-body" style={{ minHeight, maxHeight: 640, overflowY: 'auto' }}>
+      <div ref={body} className="er-chat-body" style={{ minHeight, maxHeight: 640, overflowY: 'auto' }}>
         {events.length > 0 ? renderBlocks(blocks, liveCall) : placeholder}
         {running && !callRunning && <Working name={name} lastAt={lastAt} />}
       </div>
       <DictationStatus dictation={dictation} finishHint={`Click the mic, or let go of ${HOLD_TO_TALK}, to finish`} />
-      <div className="er-session-foot">
+      <div className="er-chat-foot">
         {voice.settings.engine === 'whisper' && (
           <button
             type="button"
@@ -322,18 +349,18 @@ export function SessionPanel({ crew, view, stageLabel, path, placeholder, minHei
         )}
         {skills && skills.length > 0 && (
           <span style={{ position: 'relative' }}>
-            <button type="button" className="er-btn er-btn-onforge er-btn-sm" aria-label="Use a skill" aria-expanded={picking} onClick={() => setPicking(!picking)} disabled={!canType}>
+            <button type="button" className="er-btn er-btn-sm" aria-label="Use a skill" aria-expanded={picking} onClick={() => setPicking(!picking)} disabled={!canType}>
               /
             </button>
             {picking && (
-              <span role="menu" style={{ position: 'absolute', bottom: '120%', left: 0, zIndex: 5, display: 'flex', flexDirection: 'column', minWidth: 220, maxHeight: 260, overflowY: 'auto', background: 'var(--forge-900)', border: '1px solid var(--forge-600)', borderRadius: 8, padding: 4 }}>
+              <span role="menu" style={{ position: 'absolute', bottom: '120%', left: 0, zIndex: 5, display: 'flex', flexDirection: 'column', minWidth: 220, maxHeight: 260, overflowY: 'auto', background: 'var(--chat-bg)', border: '1px solid var(--chat-border)', borderRadius: 8, padding: 4, boxShadow: '0 8px 24px rgba(5, 46, 69, 0.2)' }}>
                 {skills.map((skill) => (
                   <button
                     key={skill}
                     type="button"
                     role="menuitem"
                     className="mono"
-                    style={{ textAlign: 'left', background: 'none', border: 'none', color: 'var(--term-text, #D6ECEF)', padding: '6px 8px', cursor: 'pointer', fontSize: 13 }}
+                    style={{ textAlign: 'left', background: 'none', border: 'none', color: 'var(--chat-text)', padding: '6px 8px', cursor: 'pointer', fontSize: 13 }}
                     onClick={() => {
                       setDraft(`/${skill} ${draft.replace(/^\/\S+\s*/, '')}`)
                       setPicking(false)
@@ -356,22 +383,24 @@ export function SessionPanel({ crew, view, stageLabel, path, placeholder, minHei
           disabled={!canType}
           rows={1}
           placeholder={dictation.state === 'idle' ? hint : ''}
-          style={{ flex: 1, minWidth: 200, minHeight: 40, maxHeight: '50vh', resize: 'vertical', font: 'inherit', fontFamily: 'var(--font-mono)', fontSize: 13, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--forge-600)', background: 'var(--forge-900)', color: 'var(--term-text, #D6ECEF)' }}
+          className="er-chat-input"
         />
         {!onSend && live && view?.takesMessagesMidRun && !waiting && (
-          <button type="button" className="er-btn er-btn-onforge er-btn-sm" onClick={() => void send('queue')} disabled={!draft.trim()}>
+          <button type="button" className="er-btn er-btn-sm" onClick={() => void send('queue')} disabled={!draft.trim()}>
             Queue
           </button>
         )}
-        <button type="button" className="er-btn er-btn-onforge er-btn-sm" onClick={() => void send(waiting || view?.takesMessagesMidRun ? 'now' : 'queue')} disabled={!canType || !draft.trim()}>
+        <button type="button" className="er-btn er-btn-primary er-btn-sm" onClick={() => void send(waiting || view?.takesMessagesMidRun ? 'now' : 'queue')} disabled={!canType || !draft.trim()}>
           Send
         </button>
-        <span>
-          Queued for {name}: {view?.queued ?? 0}
-        </span>
+        {(view?.queued ?? 0) > 0 && (
+          <span className="er-chat-dim">
+            Queued for {name}: {view?.queued}
+          </span>
+        )}
       </div>
       {(error || dictation.error) && (
-        <div className="error-text" style={{ padding: '6px 16px', background: 'var(--surface-0)' }}>
+        <div className="error-text" style={{ padding: '6px 16px', background: 'var(--chat-bg)' }}>
           {error ?? dictation.error}
         </div>
       )}

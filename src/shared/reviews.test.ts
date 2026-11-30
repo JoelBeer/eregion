@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { draftCount, hunkLines, isNewComment, parsePrLink, reviewSlug, threadPlacement } from './reviews'
+import { draftCount, hunkLines, isNewComment, openPrComments, parsePrLink, prCommentOutcomes, prCommentsNote, reviewSlug, threadPlacement } from './reviews'
 
 describe('parsePrLink', () => {
   it('reads owner/name and number from PR links', () => {
@@ -71,5 +71,42 @@ describe('draftCount', () => {
   it('counts your pending comments across threads', () => {
     const comment = (pending: boolean) => ({ pending })
     expect(draftCount({ threads: [{ comments: [comment(true), comment(false)] }, { comments: [comment(true)] }] } as never)).toBe(2)
+  })
+})
+
+describe('PR comments for Build', () => {
+  const conversation = {
+    number: 42,
+    url: 'https://github.com/o/api/pull/42',
+    viewer: 'joel',
+    threads: [
+      { id: 'T1', path: 'app/A.php', line: 12, originalLine: 12, resolved: false, outdated: false, reviewId: 'R1', comments: [{ author: 'max', body: 'Rename this', createdAt: '2026-11-30T10:00:00Z', diffHunk: '@@ -1 +1 @@\n-a\n+b' }, { author: 'joel', body: 'Which name?', createdAt: '2026-11-30T11:00:00Z', diffHunk: null }] },
+      { id: 'T2', path: 'app/B.php', line: null, originalLine: 4, resolved: true, outdated: false, reviewId: 'R1', comments: [{ author: 'max', body: 'Done?', createdAt: '2026-11-30T10:00:00Z', diffHunk: null }] }
+    ],
+    comments: [
+      { id: 'IC1', author: 'kim', body: 'Add a test', createdAt: '2026-11-30T12:00:00Z', url: 'u' },
+      { id: 'IC2', author: 'joel', body: 'Mine', createdAt: '2026-11-30T12:00:00Z', url: 'u' }
+    ]
+  } as never
+
+  it("lists unresolved inline threads, marking ones already sent, and leaves out the PR's conversation comments", () => {
+    const items = openPrComments('api', conversation, new Set(), new Set(['T1']))
+    expect(items.map((item) => [item.kind, item.id, item.path, item.line, item.sent])).toEqual([['thread', 'T1', 'app/A.php', 12, true]])
+    expect(items[0].replies).toEqual([{ author: 'joel', body: 'Which name?' }])
+    expect(openPrComments('api', conversation, new Set(['T1']), new Set())).toEqual([])
+  })
+
+  it("writes Build's note with each comment's label, place, code and thread, and reads Build's answers back", () => {
+    const items = openPrComments('api', conversation, new Set(), new Set()).map((item, index) => ({ ...item, label: `C${index + 1}` }))
+    const note = prCommentsNote(items, 'Keep it small.')
+    expect(note.startsWith('Keep it small.\n\n## PR comments to address')).toBe(true)
+    expect(note).not.toContain('kim')
+    expect(note).toContain('### C1 · api #42 · app/A.php:12\n```diff\n@@ -1 +1 @@\n-a\n+b\n```\n> max: Rename this\n> joel: Which name?')
+    const outcomes = prCommentOutcomes('# Build notes\n\n## PR comments\n- C1: addressed\n- c2: Not changed: the name is used by the API clients\n\n## Blocked\nNone\n', ['C1', 'C2', 'C3'])
+    expect([...outcomes]).toEqual([
+      ['C1', { outcome: 'addressed', note: null }],
+      ['C2', { outcome: 'explained', note: 'the name is used by the API clients' }],
+      ['C3', { outcome: 'addressed', note: null }]
+    ])
   })
 })

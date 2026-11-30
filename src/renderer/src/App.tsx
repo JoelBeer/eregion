@@ -9,6 +9,7 @@ import { Board } from './screens/Board'
 import { Costs } from './screens/Costs'
 import { Forge } from './screens/Forge'
 import { Reviews } from './screens/reviews/Reviews'
+import { Home } from './screens/Home'
 import { ReviewScreen } from './screens/reviews/ReviewScreen'
 import { CrewScreen } from './screens/crew/Crew'
 import { Settings } from './screens/settings/Settings'
@@ -48,6 +49,8 @@ function activeNav(route: Route): NavId | null {
     case 'reviews':
     case 'review':
       return 'reviews'
+    case 'home':
+      return 'home'
     case 'forge':
       return 'forge'
     case 'crew':
@@ -108,7 +111,7 @@ export function App(): ReactElement {
       break
     }
     case 'ticket':
-      screen = <TicketScreen key={route.ticketId} projectId={route.projectId} ticketId={route.ticketId} tab={route.tab} />
+      screen = <TicketScreen key={route.ticketId} projectId={route.projectId} ticketId={route.ticketId} tab={route.tab} thread={route.thread ?? null} />
       break
     case 'new-project':
       screen = <NewProject />
@@ -118,6 +121,9 @@ export function App(): ReactElement {
       break
     case 'costs':
       screen = <Costs key={route.projectId} projectId={route.projectId} />
+      break
+    case 'home':
+      screen = <Home />
       break
     case 'reviews':
       screen = <Reviews key={route.projectId} projectId={route.projectId} />

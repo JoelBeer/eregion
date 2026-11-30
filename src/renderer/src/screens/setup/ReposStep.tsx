@@ -198,7 +198,7 @@ function DetectedRepo({ detection, onAdd, onCancel, pending, error }: { detectio
           <div key={fact.label} style={{ display: 'contents' }}>
             <span className="muted">{fact.label}</span>
             <span className="mono">{fact.value}</span>
-            <span style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 999, background: 'var(--aqua-50)', color: '#2F6F8F' }}>{fact.source}</span>
+            <span style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 999, background: 'var(--aqua-50)', color: 'var(--info-text)' }}>{fact.source}</span>
           </div>
         ))}
       </div>

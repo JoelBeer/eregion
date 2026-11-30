@@ -19,8 +19,6 @@ export function ReviewScreen({ projectId, reviewId }: { projectId: number; revie
   const threads = useThreads(subject)
   const [status, setStatus] = useState<ReviewSummary | null>(null)
   const [statusError, setStatusError] = useState<string | null>(null)
-  // The conversation starts hidden on narrow windows, where it would squeeze the code.
-  const [showConversation, setShowConversation] = useState(() => window.innerWidth >= 1280)
   const [openFile, setOpenFile] = useState<{ repo: string; path: string; at: number } | null>(null)
   const [confirmRemove, setConfirmRemove] = useState(false)
 
@@ -73,16 +71,11 @@ export function ReviewScreen({ projectId, reviewId }: { projectId: number; revie
           {current.repo} {current.kind === 'pr' ? `#${current.prNumber}` : ''}
         </span>
         <h1 style={{ fontSize: 24 }}>{current.title}</h1>
-        {state !== 'open' && <span style={{ fontSize: 12, fontWeight: 600, padding: '2px 10px', borderRadius: 999, background: '#F0F4F5', color: 'var(--ink-600)' }}>{state === 'merged' ? 'Merged' : state === 'closed' ? 'Closed' : 'Removed'}</span>}
+        {state !== 'open' && <span style={{ fontSize: 12, fontWeight: 600, padding: '2px 10px', borderRadius: 999, background: 'var(--neutral-bg)', color: 'var(--ink-600)' }}>{state === 'merged' ? 'Merged' : state === 'closed' ? 'Closed' : 'Removed'}</span>}
         <div style={{ flex: '1 1 40px' }} />
         {isPr && (
           <button type="button" className="er-btn er-btn-sm er-btn-ghost" onClick={() => void window.eregion.openExternal(current.prUrl as string)}>
             Open on GitHub
-          </button>
-        )}
-        {isPr && (
-          <button type="button" className="er-btn er-btn-sm er-btn-ghost" onClick={() => setShowConversation(!showConversation)} aria-pressed={showConversation}>
-            {showConversation ? 'Hide conversation' : 'Show conversation'}
           </button>
         )}
         {confirmRemove ? (
@@ -136,7 +129,8 @@ export function ReviewScreen({ projectId, reviewId }: { projectId: number; revie
           subject={subject}
           repos={diff.data}
           threads={isPr ? threads : undefined}
-          aside={isPr && showConversation ? <ConversationPanel model={threads} onOpenThread={(repo, path) => setOpenFile({ repo, path, at: Date.now() })} /> : undefined}
+          aside={isPr ? <ConversationPanel model={threads} onOpenThread={(repo, path) => setOpenFile({ repo, path, at: Date.now() })} /> : undefined}
+          asideLabel="Conversation"
           openFile={openFile}
         />
       )}

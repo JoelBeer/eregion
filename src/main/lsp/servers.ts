@@ -30,6 +30,32 @@ export function installCommand(server: NavServer): string {
   return SERVERS[server].install
 }
 
+async function onPath(runner: Runner, command: string): Promise<boolean> {
+  const result = await runner.exec(runner.shell(`command -v ${shellQuote(command)}`), { timeoutMs: 20_000 })
+  return result.code === 0 && result.stdout.trim() !== ''
+}
+
+/**
+ * How to start a repo's server, or null when it isn't installed: the command from its settings, the one on the
+ * PATH, or, for Intelephense, the copy in npm's global folder, run with node. That last one covers a global npm
+ * folder whose bin isn't on the PATH (node and npm linked in from elsewhere), and a script that lost its execute bit.
+ */
+export async function launchCommand(runner: Runner, settings: NavSettings): Promise<string[] | null> {
+  const spec = SERVERS[settings.server]
+  const custom = settings.command.trim()
+  if (custom) return (await onPath(runner, custom)) ? [custom, ...spec.args] : null
+  if (await onPath(runner, spec.command)) return [spec.command, ...spec.args]
+  if (settings.server === 'intelephense') {
+    const root = await runner.exec(runner.shell('npm root -g'), { timeoutMs: 30_000 })
+    const folder = root.code === 0 ? root.stdout.trim().split('\n').pop()?.trim() : ''
+    if (folder) {
+      const script = runner.join(folder, 'intelephense', 'lib', 'intelephense.js')
+      if (await runner.exists(script)) return ['node', script, ...spec.args]
+    }
+  }
+  return null
+}
+
 interface LspRange {
   start: { line: number; character: number }
   end: { line: number; character: number }
@@ -94,6 +120,8 @@ class Server {
 
   constructor(
     readonly place: NavPlace,
+    /** The command line that starts it (see launchCommand). */
+    private readonly launch: string[],
     private readonly cacheDir: string,
     private readonly includePaths: string[],
     private readonly changed: () => void
@@ -118,9 +146,7 @@ class Server {
 
   private async start(): Promise<void> {
     const { runner, root, settings } = this.place
-    const spec = SERVERS[settings.server]
-    const command = settings.command.trim() || spec.command
-    const child = runner.spawn(runner.shell([command, ...spec.args].map(shellQuote).join(' ')), { cwd: root })
+    const child = runner.spawn(runner.shell(this.launch.map(shellQuote).join(' ')), { cwd: root })
     this.process = child
     if (!child.stdout || !child.stdin) throw new Error('The language server has no stdio')
     const connection = new RpcConnection(child.stdout, child.stdin, (method, params) => {
@@ -262,9 +288,7 @@ export class LanguageServers {
   }
 
   async installed(place: NavPlace): Promise<boolean> {
-    const command = place.settings.command.trim() || SERVERS[place.settings.server].command
-    const result = await place.runner.exec(place.runner.shell(`command -v ${shellQuote(command)}`), { timeoutMs: 20_000 })
-    return result.code === 0 && result.stdout.trim() !== ''
+    return (await launchCommand(place.runner, place.settings)) !== null
   }
 
   status(place: NavPlace): NavStatus {
@@ -284,7 +308,8 @@ export class LanguageServers {
       running.lastUsed = Date.now()
       return running
     }
-    if (!(await this.installed(place))) throw new NotInstalled(place.settings.server)
+    const launch = await launchCommand(place.runner, place.settings)
+    if (!launch) throw new NotInstalled(place.settings.server)
     const max = this.options.max ?? 2
     const others = [...this.servers.entries()].filter(([other]) => other !== key).sort(([, a], [, b]) => a.lastUsed - b.lastUsed)
     while (others.length >= max) {
@@ -296,7 +321,7 @@ export class LanguageServers {
     const cacheDir = place.runner.join(cacheRoot, place.settings.server, Buffer.from(place.root).toString('base64url').slice(-60))
     await place.runner.exec(['mkdir', '-p', cacheDir])
     const includePaths = await this.includePaths(place)
-    const server = new Server(place, cacheDir, includePaths, () => this.options.changed(place.root))
+    const server = new Server(place, launch, cacheDir, includePaths, () => this.options.changed(place.root))
     this.servers.set(key, server)
     const prepared = await this.prepare(place, server)
     if (prepared) server.message = prepared

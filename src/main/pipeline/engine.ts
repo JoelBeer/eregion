@@ -82,6 +82,10 @@ export class PipelineEngine {
   private readonly fixRequested = new Set<number>()
   /** Tickets whose next run carries on a paused conversation, by ticket id: the session to resume. */
   private readonly resuming = new Map<number, string>()
+  /** Tickets sent back to resolve merge conflicts: Build starts the merge first. */
+  private readonly pendingMerges = new Set<number>()
+  /** The merges Build is resolving, per ticket: each repo's worktree and the files that conflicted. */
+  private readonly merging = new Map<number, BaseMerge[]>()
   private readonly locks = new Map<number, Promise<unknown>>()
   private readonly runnerFor: RunnerFor
 
@@ -649,6 +653,15 @@ export class PipelineEngine {
         this.stop(ticket, 'stuck', behind)
         return
       }
+      if (access === 'changes' && this.pendingMerges.delete(ticket.id)) {
+        const merged = await this.startBaseMerge(ticket, environment)
+        if (typeof merged === 'string') {
+          this.stop(ticket, 'stuck', merged)
+          return
+        }
+        this.merging.set(ticket.id, merged)
+        note = [note, mergeNote(merged)].filter(Boolean).join('\n\n')
+      }
       cwd = await this.deps.workspaces.ticketFolder(project, project.repos[0], ticket.key)
       repoPaths = this.worktreePaths(environment)
       repos = this.repoLines(project, repoPaths, (repo) =>
@@ -717,6 +730,12 @@ export class PipelineEngine {
         const fixesText = await this.readOutput(current, 'fixes.json')
         const fixes = fixesText === null ? ["fixes.json wasn't written"] : parseFixes(fixesText, previous.issueIds).problems
         if (fixes.length > 0) problems.push({ file: 'fixes.json', problems: fixes })
+      }
+      const merge = this.merging.get(current.id)
+      if (merge) {
+        const left = await this.conflictMarkersLeft(project, merge)
+        if (left.length > 0) problems.push({ file: 'the merge', problems: left })
+        else this.merging.delete(current.id)
       }
       if (problems.length > 0) {
         if (this.requestFix(runId, problems[0].file, problems[0].problems)) return
@@ -874,6 +893,65 @@ export class PipelineEngine {
       const next = this.update(this.endRun(ticket).id, { loop: ticket.loop + 1 }, `You sent it back to ${target.name}`)
       await this.enter(next, target, note.trim() || undefined)
     })
+  }
+
+  /**
+   * Sends the ticket back to Build to resolve merge conflicts with its base. When Build starts, Eregion merges the
+   * base branch into each changing repo's worktree without committing, so the conflicts are there to resolve, and
+   * Build is told which files they're in. Its work can't be committed while a conflict marker is left, and the
+   * commit that follows is the merge commit. Nothing is rebased or force-pushed.
+   */
+  async resolveConflicts(ticketId: number): Promise<void> {
+    this.pendingMerges.add(ticketId)
+    try {
+      await this.sendBack(ticketId, 'Resolve the merge conflicts between this branch and its base branch.')
+    } catch (error) {
+      this.pendingMerges.delete(ticketId)
+      throw error
+    }
+  }
+
+  /** Starts merging each changing repo's base into its worktree, without committing. A message when it can't. */
+  private async startBaseMerge(ticket: Ticket, environment: Environment): Promise<BaseMerge[] | string> {
+    const project = this.project(ticket)
+    const merges: BaseMerge[] = []
+    for (const state of environment.repos) {
+      const repo = project.repos.find((item) => item.id === state.repoId)
+      if (!repo || !ticket.affectedRepos.includes(repo.name) || !state.branch) continue
+      const runner = this.runnerFor(repo.runtime, project)
+      const dirty = await runner.exec(['git', 'status', '--porcelain', '--untracked-files=no'], { cwd: state.path, timeoutMs: 60_000 })
+      if (dirty.stdout.trim()) return `${repo.name} has uncommitted changes, so the base branch can't be merged in. Commit or discard them, then resolve the conflicts again.`
+      await runner.exec(['git', 'fetch', '--no-tags', 'origin', repo.defaultBranch], { cwd: state.path, timeoutMs: 120_000 })
+      const base = `origin/${repo.defaultBranch}`
+      const behind = Number((await runner.exec(['git', 'rev-list', '--count', `HEAD..${base}`], { cwd: state.path, timeoutMs: 60_000 })).stdout.trim() || '0')
+      if (behind === 0) continue
+      const result = await runner.exec(['git', 'merge', '--no-ff', '--no-commit', base], { cwd: state.path, timeoutMs: 120_000 })
+      const conflicted = (await runner.exec(['git', 'diff', '--name-only', '--diff-filter=U'], { cwd: state.path, timeoutMs: 60_000 })).stdout.split('\n').filter(Boolean)
+      if (result.code !== 0 && conflicted.length === 0) {
+        await runner.exec(['git', 'merge', '--abort'], { cwd: state.path, timeoutMs: 60_000 })
+        return `Merging ${base} into ${repo.name} failed: ${(result.stderr || result.stdout).trim().split('\n').slice(-3).join(' ')}`
+      }
+      merges.push({ repo: repo.name, path: state.path, base, files: conflicted })
+      this.deps.tickets.log(ticket.id, 'git', conflicted.length > 0 ? `Merged ${base} into ${repo.name}: ${conflicted.length} file${conflicted.length === 1 ? '' : 's'} to resolve` : `Merged ${base} into ${repo.name} without conflicts`)
+    }
+    return merges
+  }
+
+  /** What's left of a merge being resolved: files still holding conflict markers, with where. */
+  private async conflictMarkersLeft(project: Project, merges: BaseMerge[]): Promise<string[]> {
+    const left: string[] = []
+    for (const merge of merges) {
+      if (merge.files.length === 0) continue
+      const repo = project.repos.find((item) => item.name === merge.repo)
+      if (!repo) continue
+      const runner = this.runnerFor(repo.runtime, project)
+      const found = await runner.exec(['git', 'grep', '-n', '--no-index', '-E', '^(<<<<<<<|>>>>>>>)( |$)', '--', ...merge.files], { cwd: merge.path, timeoutMs: 60_000 })
+      for (const line of found.stdout.split('\n').filter(Boolean).slice(0, 10)) {
+        const [file, number] = line.split(':')
+        left.push(`${merge.repo}/${file} still has a conflict marker on line ${number}`)
+      }
+    }
+    return left
   }
 
   /** Approves a stage that waits for your approval, then commits and pushes its work as its after-actions say. */
@@ -1153,4 +1231,28 @@ export class PipelineEngine {
       if (ticket.status === 'running') this.stop(ticket, 'stuck', 'Eregion was closed while this was running. Start it again to carry on.')
     }
   }
+}
+
+/** A base branch merged into a ticket worktree for Build to resolve. */
+interface BaseMerge {
+  repo: string
+  path: string
+  base: string
+  /** The files that conflicted. */
+  files: string[]
+}
+
+/** What Build is told about a merge it's resolving. */
+export function mergeNote(merges: BaseMerge[]): string {
+  const conflicted = merges.filter((merge) => merge.files.length > 0)
+  if (merges.length === 0) return '## Merge conflicts\nThe branch already has everything from its base branch, so there was nothing to merge. Check the work still runs and say so in build-notes.md.'
+  const lines = [
+    '## Merge conflicts',
+    `Eregion has merged the base branch into the ticket branch without committing (${merges.map((merge) => `${merge.base} into ${merge.repo}`).join(', ')}).`,
+    conflicted.length > 0
+      ? 'Resolve every conflict in the files below. Keep the intent of both sides: what the ticket changed and what landed on the base branch since. Remove every conflict marker, then run the checks. Don\'t commit, abort the merge or rebase: Eregion commits the merge once you\'re done.'
+      : 'It merged without conflicts. Run the checks to make sure the work still runs with what landed on the base branch. Don\'t commit: Eregion commits the merge.',
+    ...conflicted.flatMap((merge) => merge.files.map((file) => `- ${merge.repo}/${file}`))
+  ]
+  return lines.join('\n')
 }

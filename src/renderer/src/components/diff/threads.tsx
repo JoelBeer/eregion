@@ -66,7 +66,7 @@ function ago(iso: string): string {
 }
 
 function Chip({ children, tone = 'neutral' }: { children: ReactNode; tone?: 'neutral' | 'amber' | 'info' }): ReactElement {
-  const colours = { neutral: ['#F0F4F5', 'var(--ink-600)'], amber: ['var(--amber-100)', 'var(--amber-800)'], info: ['var(--aqua-50)', '#2F6F8F'] }[tone]
+  const colours = { neutral: ['var(--neutral-bg)', 'var(--ink-600)'], amber: ['var(--amber-100)', 'var(--amber-800)'], info: ['var(--aqua-50)', 'var(--info-text)'] }[tone]
   return <span style={{ fontSize: 11, fontWeight: 600, padding: '1px 7px', borderRadius: 999, background: colours[0], color: colours[1], whiteSpace: 'nowrap' }}>{children}</span>
 }
 
@@ -183,7 +183,7 @@ function CommentView({ comment, actions }: { comment: ReviewComment; actions: Th
 }
 
 /** One review thread: its comments, Reply, and Resolve. A resolved thread folds to one line. */
-export function ThreadCard({ thread, actions, note }: { thread: ReviewThread; actions: ThreadActions; note?: string | null }): ReactElement {
+export function ThreadCard({ thread, actions, note, addressed }: { thread: ReviewThread; actions: ThreadActions; note?: string | null; addressed?: string }): ReactElement {
   const [open, setOpen] = useState(!thread.resolved)
   const [replying, setReplying] = useState(false)
   const resolve = useAction(async (resolved: boolean) => {
@@ -193,8 +193,9 @@ export function ThreadCard({ thread, actions, note }: { thread: ReviewThread; ac
   const firstAuthor = thread.comments[0]?.author ?? ''
   return (
     <div style={{ border: '1px solid var(--border-200)', borderRadius: 10, background: 'var(--surface-0, #FFFFFF)', color: 'var(--ink-900)', padding: open ? 12 : '6px 12px', display: 'flex', flexDirection: 'column', gap: 10, fontFamily: 'var(--font-sans, "IBM Plex Sans", system-ui, sans-serif)' }}>
-      {(!open || thread.resolved || note) && (
+      {(!open || thread.resolved || note || addressed) && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+          {addressed && <Chip tone="info">Build addressed this in {addressed.slice(0, 7)}</Chip>}
           {thread.resolved && (
             <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} style={{ border: 'none', background: 'none', padding: 0, cursor: 'pointer', font: 'inherit', color: 'var(--ink-600)' }}>
               {open ? '▾' : '▸'} Resolved · {thread.comments.length} comment{thread.comments.length === 1 ? '' : 's'} · {firstAuthor}
@@ -357,10 +358,10 @@ export function ConversationPanel({ model, showDescription = true, onOpenThread 
                 {conversation.body.trim() ? <Markdown source={conversation.body} /> : <span className="muted">No description.</span>}
               </div>
             )}
-            {conversation.reviews.length > 0 && (
+            {conversation.reviews.some((review) => review.body.trim() || review.state !== 'COMMENTED') && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <span style={{ fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.4, color: 'var(--ink-600)' }}>Reviews</span>
-                {conversation.reviews.map((review) => (
+                {conversation.reviews.filter((review) => review.body.trim() || review.state !== 'COMMENTED').map((review) => (
                   <div key={review.id} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 12 }}>
                       <strong style={{ fontSize: 13 }}>{review.author}</strong>

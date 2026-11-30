@@ -23,6 +23,7 @@ import { backgroundErrorHandler, createTicketsApi, ticketDiffTargets } from './t
 import { GitHubReviews } from './integrations/githubReviews'
 import { createReviewsApi } from './reviews/reviews'
 import { createNavApi } from './lsp/navApi'
+import { createFeedbackApi } from './feedback'
 import { LanguageServers } from './lsp/servers'
 import { ReviewStore } from './reviews/store'
 import { GhCli, readGitHubAccount, type GitHub } from './integrations/github'
@@ -213,6 +214,7 @@ export function createBackend(db: Db, host: Host, options: BackendOptions = {}):
     changed: (projectId) => host.emit({ type: 'forge-changed', projectId }),
     ticketContext: (ticketId, folder) => ticketContext({ engine, tickets, workspaces, prs }, ticketId, folder)
   })
+  const reviewsGitHub = options.githubReviews ?? new GitHubReviews()
   const { diffTargets, ...reviewsApi } = createReviewsApi({
     db,
     store: new ReviewStore(db),
@@ -221,7 +223,7 @@ export function createBackend(db: Db, host: Host, options: BackendOptions = {}):
     prs,
     workspaces,
     runnerFor: projectRunnerFor,
-    github: options.githubReviews ?? new GitHubReviews(),
+    github: reviewsGitHub,
     ticketTargets: (ticket) => ticketDiffTargets({ projects, workspaces, engine }, ticket),
     changed: (projectId) => host.emit({ type: 'reviews-changed', projectId })
   })
@@ -234,6 +236,18 @@ export function createBackend(db: Db, host: Host, options: BackendOptions = {}):
       return homes.get(runtime) as Promise<string>
     },
     changed: () => host.emit({ type: 'nav-changed' })
+  })
+  const feedbackApi = createFeedbackApi({
+    db,
+    projects,
+    tickets,
+    prs,
+    engine,
+    github,
+    githubReviews: reviewsGitHub,
+    reviews: reviewsApi,
+    ticketChanged: (ticket) => ticketChanged(ticket),
+    inboxChanged: () => host.emit({ type: 'inbox-changed' })
   })
   const navApi = createNavApi({ db, targets: diffTargets, servers: languageServers, changed: () => host.emit({ type: 'nav-changed' }) })
   const prStage = new PrStage(engine, prs, github)
@@ -476,6 +490,7 @@ export function createBackend(db: Db, host: Host, options: BackendOptions = {}):
     ...ticketsApi,
     ...reviewsApi,
     ...navApi,
+    ...feedbackApi,
     getSetting: async (key, fallback) => getSetting(db, key, fallback),
     setSetting: async (key, value) => setSetting(db, key, value),
 
@@ -546,6 +561,7 @@ export function createBackend(db: Db, host: Host, options: BackendOptions = {}):
     createChat: async (projectId, chat) => forge.create(projectId, chat),
     updateChat: async (chatId, patch) => forge.update(chatId, patch),
     deleteChat: (chatId) => forge.remove(chatId),
+    deleteChats: (chatIds) => forge.removeMany(chatIds),
     sendToChat: (chatId, text, dictated) => forge.send(chatId, text, dictated),
     sendTicketToForge: async (ticketId, runId) => {
       const ticket = tickets.get(ticketId)

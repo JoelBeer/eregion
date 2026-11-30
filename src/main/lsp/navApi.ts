@@ -66,6 +66,8 @@ export function createNavApi(deps: { db: Db; targets: DiffTargets; servers: Lang
   const { db, servers } = deps
   /** Remembered so a status read doesn't run `command -v` each time. */
   const missing = new Set<string>()
+  /** Installs running, so a second click on Set up waits for the first instead of starting another npm. */
+  const installing = new Map<string, Promise<void>>()
   /** Files outside the worktree a server pointed to (its PHP stubs, say), which the viewer may then open. */
   const served = new Set<string>()
   const remember = <T extends { path: string }>(locations: T[]): T[] => {
@@ -131,10 +133,20 @@ export function createNavApi(deps: { db: Db; targets: DiffTargets; servers: Lang
 
     navInstall: async (subject, repo) => {
       const { place: where } = await place(subject, repo)
-      const command = installCommand(where.settings.server)
-      const result = await where.runner.exec(where.runner.shell(command), { timeoutMs: 10 * 60_000 })
-      if (result.code !== 0) throw new Error(`"${command}" failed: ${(result.stderr || result.stdout).trim().split('\n').slice(-3).join(' ')}`)
-      missing.delete(missingKey(where))
+      const key = missingKey(where)
+      if (!installing.has(key)) {
+        const command = installCommand(where.settings.server)
+        installing.set(
+          key,
+          (async () => {
+            const result = await where.runner.exec(where.runner.shell(command), { timeoutMs: 10 * 60_000 })
+            if (result.code !== 0) throw new Error(`"${command}" failed: ${(result.stderr || result.stdout).trim().split('\n').slice(-3).join(' ')}`)
+            if (!(await servers.installed(where))) throw new Error(`"${command}" finished, but Eregion still can't find ${where.settings.server}. Put its path in the repo's Code navigation settings (Command).`)
+          })().finally(() => installing.delete(key))
+        )
+      }
+      await installing.get(key)
+      missing.delete(key)
       deps.changed()
     },
 

@@ -15,7 +15,7 @@ export interface CardInputs {
   openQuestions: number
   prLinks: { label: string; url: string }[]
   /** The ticket's PRs with their last-seen checks, for Watch CI. */
-  prs?: (Pick<PullRequest, 'state' | 'checks' | 'autofix' | 'autofixPausedReason'> & { draft?: boolean })[]
+  prs?: (Pick<PullRequest, 'state' | 'checks' | 'autofix' | 'autofixPausedReason'> & { draft?: boolean; mergeable?: PullRequest['mergeable'] })[]
 }
 
 type CiCheck = NonNullable<CardInputs['prs']>[number]['checks'][number]
@@ -132,6 +132,8 @@ export function ticketCard(inputs: CardInputs): TicketCard {
   if (ticket.stage === 'backlog' && hasPriority(ticket.linear) && ticket.linear.priority) tags.push(`${ticket.linear.priority} priority`)
   if (ticket.linear.reassigned && ticket.stage !== 'done') tags.push('Reassigned in Linear')
   if (stage?.kind === 'ci' && inputs.prs?.some((pr) => pr.state === 'open' && (!pr.autofix || pr.autofixPausedReason))) tags.push('Autofix off')
+  // GitHub says an open PR conflicts with its base.
+  if (ticket.stage !== 'done' && inputs.prs?.some((pr) => pr.state === 'open' && pr.mergeable === 'conflicting')) tags.push('Merge conflicts')
 
   const openService = environment?.services.find((service) => service.state === 'ready' && service.openUrl)
   return {

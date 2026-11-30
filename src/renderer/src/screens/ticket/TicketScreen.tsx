@@ -9,13 +9,16 @@ import type { CrewMember, RunSummary } from '@shared/runs'
 import type { RepoDiff, TicketDetail, TicketOutputs } from '@shared/ticketDetail'
 import { DiffView } from '../../components/diff/DiffView'
 import { ConversationPanel, useThreads } from '../../components/diff/threads'
+import { CommentPicker } from './CommentPicker'
+import type { PullRequest } from '@shared/integrations'
+import type { Ticket } from '@shared/tickets'
 import { Markdown } from '../../components/Markdown'
 import { SessionPanel, useRun } from '../../components/SessionPanel'
 import { Stepper, StatusPill, type Step } from '../../components/ui'
 import { useAction } from '../../hooks'
 import { href, navigate, type TicketTab } from '../../router'
 import { useCrew } from '../Board'
-import { EnvironmentPanel, OpenFileButton, OpenInEditor, PlanPanel, ReviewDecision, Severity, StopBanner } from './panels'
+import { EnvironmentPanel, OpenFileButton, PlanPanel, ReviewDecision, Severity, StopBanner } from './panels'
 import { CiPanel, DoneSummary, LinearDetails, PrPanel, usePrs } from './shipping'
 
 function crewForStage(stage: StageConfig | undefined, crew: CrewMember[]): CrewMember | undefined {
@@ -85,7 +88,7 @@ function OutputFile({ name, badge, children }: { name: string; badge?: ReactNode
   return (
     <article className="panel er-output">
       <button type="button" className="er-output-head" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className={`er-tool-chevron${open ? ' open' : ''}`} aria-hidden>›</span>
+        <span className={`er-chevron${open ? ' open' : ''}`} aria-hidden>›</span>
         <span className="mono" style={{ fontWeight: 500 }}>{name}</span>
         {badge}
       </button>
@@ -190,13 +193,11 @@ function OutputsTab({ ticketId, outputs }: { ticketId: number; outputs: TicketOu
   )
 }
 
-function DiffTab({ ticketId }: { ticketId: number }): ReactElement {
+function DiffTab({ ticketId, thread }: { ticketId: number; thread: string | null }): ReactElement {
   const [diffs, setDiffs] = useState<RepoDiff[]>()
   const [error, setError] = useState<string | null>(null)
   const threads = useThreads(ticketSubject(ticketId))
   const [openFile, setOpenFile] = useState<{ repo: string; path: string; at: number } | null>(null)
-  // The conversation starts hidden on narrow windows, where it would squeeze the code.
-  const [showConversation, setShowConversation] = useState(() => window.innerWidth >= 1280)
   useEffect(() => {
     window.eregion.getTicketDiff(ticketId).then(setDiffs, (caught: Error) => setError(caught.message))
   }, [ticketId])
@@ -206,24 +207,49 @@ function DiffTab({ ticketId }: { ticketId: number }): ReactElement {
   // The PRs' threads show once the ticket has GitHub PRs.
   const hasPrs = threads.byRepo.size > 0
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      {hasPrs && (
-        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-          <button type="button" className="er-btn er-btn-sm er-btn-ghost" onClick={() => setShowConversation(!showConversation)} aria-pressed={showConversation}>
-            {showConversation ? 'Hide PR conversation' : 'Show PR conversation'}
+    <DiffView
+      subject={ticketSubject(ticketId)}
+      repos={diffs}
+      threads={hasPrs ? threads : undefined}
+      aside={hasPrs ? <ConversationPanel model={threads} showDescription={false} onOpenThread={(repo, path) => setOpenFile({ repo, path, at: Date.now() })} /> : undefined}
+      asideLabel="PR conversation"
+      openFile={openFile}
+      openThread={thread}
+    />
+  )
+}
+
+/**
+ * A ticket's PR feedback: a banner when GitHub says a PR conflicts with its base, with Resolve merge conflicts,
+ * and Send back with PR comments, which opens the comment picker.
+ */
+function PrFeedback({ ticket, prs, canSendBack, picking, onPicking }: { ticket: Ticket; prs: PullRequest[]; canSendBack: boolean; picking: string[] | null; onPicking(value: string[] | null): void }): ReactElement | null {
+  const resolve = useAction(() => window.eregion.resolveConflicts(ticket.id))
+  const open = prs.filter((pr) => pr.state === 'open')
+  const conflicting = open.filter((pr) => pr.mergeable === 'conflicting')
+  if (open.length === 0) return null
+  return (
+    <>
+      {conflicting.length > 0 && (
+        <div role="status" style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '10px 14px', borderRadius: 10, background: 'var(--amber-100)', color: 'var(--amber-800)' }}>
+          <span>
+            {conflicting.map((pr) => `${pr.repo} #${pr.number} has merge conflicts with ${pr.base}`).join('. ')}. Build can merge {conflicting.length === 1 ? conflicting[0].base : 'the base'} in and resolve them; nothing is rebased or force-pushed.
+          </span>
+          <button type="button" className="er-btn er-btn-sm" onClick={() => void resolve.run()} disabled={!canSendBack || resolve.pending} title={canSendBack ? undefined : 'Available once the ticket is in a stage you can send back from'}>
+            {resolve.pending ? 'Sending to Build…' : 'Resolve merge conflicts'}
+          </button>
+          {resolve.error && <span className="error-text">{resolve.error}</span>}
+        </div>
+      )}
+      {canSendBack && picking === null && (
+        <div>
+          <button type="button" className="er-btn er-btn-sm" onClick={() => onPicking([])}>
+            Send back with PR comments
           </button>
         </div>
       )}
-      <DiffView
-        subject={ticketSubject(ticketId)}
-        repos={diffs}
-        repoActions={(repo) => <OpenInEditor ticketId={ticketId} repos={[repo.repo]} changes />}
-        fileActions={(repo, file) => (file.status === 'deleted' ? null : <OpenFileButton ticketId={ticketId} repo={repo} file={file.path} />)}
-        threads={hasPrs ? threads : undefined}
-        aside={hasPrs && showConversation ? <ConversationPanel model={threads} showDescription={false} onOpenThread={(repo, path) => setOpenFile({ repo, path, at: Date.now() })} /> : undefined}
-        openFile={openFile}
-      />
-    </div>
+      {picking !== null && <CommentPicker ticketId={ticket.id} preselect={picking.length > 0 ? picking : undefined} onDone={() => onPicking(null)} onCancel={() => onPicking(null)} />}
+    </>
   )
 }
 
@@ -272,7 +298,7 @@ function LogTab({ detail, crew }: { detail: TicketDetail; crew: CrewMember[] }):
   )
 }
 
-export function TicketScreen({ projectId, ticketId, tab }: { projectId: number; ticketId: number; tab: TicketTab }): ReactElement {
+export function TicketScreen({ projectId, ticketId, tab, thread = null }: { projectId: number; ticketId: number; tab: TicketTab; thread?: string | null }): ReactElement {
   const { detail, outputs, error } = useTicket(ticketId)
   const crew = useCrew()
   const [selectedRun, setSelectedRun] = useState<number | null>(null)
@@ -296,6 +322,15 @@ export function TicketScreen({ projectId, ticketId, tab }: { projectId: number; 
   const runId = selectedRun ?? ticket?.currentRunId ?? (ticket?.stage === 'done' ? null : (detail?.runs.at(-1)?.id ?? null))
   const view = useRun(runId)
   const prs = usePrs(ticketId)
+  // Opening the card asks GitHub about its PRs again (merge state, and replies on comments Build has dealt with).
+  const hasPrs = prs.length > 0
+  useEffect(() => {
+    if (hasPrs) void window.eregion.refreshPrs(ticketId).catch(() => undefined)
+  }, [ticketId, hasPrs])
+  const [picking, setPicking] = useState<string[] | null>(() => {
+    const wanted = new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('send')
+    return wanted === null ? null : wanted.split(',').filter(Boolean)
+  })
 
   useEffect(() => setSelectedRun(null), [ticket?.currentRunId])
 
@@ -408,6 +443,7 @@ export function TicketScreen({ projectId, ticketId, tab }: { projectId: number; 
       {ticket.stage === 'done' && <DoneSummary prs={prs} runs={detail.runs} />}
 
       <StopBanner ticket={ticket} crew={crewForStage(stage, crew)} />
+      <PrFeedback ticket={ticket} prs={prs} canSendBack={Boolean(stage && (stage.kind === 'pr' || stage.kind === 'ci' || ticket.waitingFor === 'manual-review' || ticket.waitingFor === 'approval'))} picking={picking} onPicking={setPicking} />
       {ticket.waitingFor === 'slot' && (
         <div style={{ padding: '12px 14px', borderRadius: 10, background: 'var(--aqua-50)', color: 'var(--ink-deep)' }}>
           Waiting for a free slot. This starts by itself when another ticket's environment is torn down, or raise the live cap in the project's Variables.
@@ -464,7 +500,7 @@ export function TicketScreen({ projectId, ticketId, tab }: { projectId: number; 
             </div>
           )}
           {tab === 'outputs' && <OutputsTab ticketId={ticketId} outputs={outputs} />}
-          {tab === 'diff' && <DiffTab ticketId={ticketId} />}
+          {tab === 'diff' && <DiffTab ticketId={ticketId} thread={thread} />}
           {tab === 'log' && <LogTab detail={detail} crew={crew} />}
         </>
       )}

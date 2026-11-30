@@ -84,7 +84,7 @@ describe('GitHubReviews', () => {
     ])
     expect(conversation.threads[1].comments[0]).toMatchObject({ pending: true, mine: true, author: 'joel' })
     expect(conversation.comments[0].author).toBe('ghost')
-    expect(conversation.reviews.map((review) => review.id)).toEqual(['R2'])
+    expect(conversation.reviews.map((review) => review.id)).toEqual(['R1', 'R2'])
   })
 
   it('starts a pending review for the first draft, then adds the thread to it', async () => {

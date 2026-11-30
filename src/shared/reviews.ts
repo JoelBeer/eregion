@@ -79,6 +79,8 @@ export interface ReviewThread {
   canReply: boolean
   canResolve: boolean
   canUnresolve: boolean
+  /** The review that started it (its first comment's), so Home can count a review's open comments. */
+  reviewId: string | null
   comments: ReviewComment[]
 }
 
@@ -128,6 +130,8 @@ export interface RepoThreads {
   error: string | null
   /** When you last opened this diff before now: comments since then are new. */
   seenAt: string | null
+  /** Threads Build has dealt with since they were sent to it: id → the commit that did it. */
+  addressed: Record<string, string>
 }
 
 export type NewThread = { path: string; body: string; line: number; startLine: number | null; side: 'LEFT' | 'RIGHT' } | { path: string; body: string; file: true }
@@ -205,4 +209,93 @@ export function isNewComment(comment: Pick<ReviewComment, 'createdAt' | 'author'
 /** Your drafts across a PR's threads: the comments a submit will publish. */
 export function draftCount(conversation: Pick<PrConversation, 'threads'>): number {
   return conversation.threads.reduce((total, thread) => total + thread.comments.filter((comment) => comment.pending).length, 0)
+}
+
+/** An open inline review comment (a thread on a line of code) you can send to Build or resolve. */
+export interface PrCommentItem {
+  kind: 'thread'
+  id: string
+  repo: string
+  prNumber: number
+  prUrl: string
+  /** The file and line, for a thread on code. */
+  path: string | null
+  line: number | null
+  author: string
+  body: string
+  createdAt: string
+  /** The code it was written on (GitHub's diff hunk), for a thread. */
+  diffHunk: string | null
+  /** The rest of the thread, oldest first. */
+  replies: { author: string; body: string }[]
+  /** The code has changed since; it may already be dealt with. */
+  outdated: boolean
+  /** Already sent to Build and waiting for the fix to be pushed. */
+  sent: boolean
+  /** The review that started the thread. */
+  reviewId: string | null
+}
+
+/** The inline review comments a PR has open: its unresolved threads. Comments on the PR's conversation aren't included. */
+export function openPrComments(repo: string, conversation: PrConversation, addressed: Set<string>, sent: Set<string>): PrCommentItem[] {
+  const base = { repo, prNumber: conversation.number, prUrl: conversation.url }
+  return conversation.threads
+    .filter((thread) => !thread.resolved && !addressed.has(thread.id) && thread.comments.length > 0)
+    .map((thread): PrCommentItem => {
+      const [first, ...rest] = thread.comments
+      return {
+        ...base,
+        kind: 'thread',
+        id: thread.id,
+        path: thread.path,
+        line: thread.line ?? thread.originalLine,
+        author: first.author,
+        body: first.body,
+        createdAt: first.createdAt,
+        diffHunk: first.diffHunk,
+        replies: rest.map((reply) => ({ author: reply.author, body: reply.body })),
+        outdated: thread.outdated,
+        sent: sent.has(thread.id),
+        reviewId: thread.reviewId
+      }
+    })
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+}
+
+/**
+ * Build's note for PR comments to act on: your own note first, then each comment with a label (C1, C2…), where it
+ * is, the code it was written on and the whole thread. Build answers each label in build-notes.md.
+ */
+export function prCommentsNote(items: (PrCommentItem & { label: string })[], note: string): string {
+  const lines: string[] = []
+  if (note.trim()) lines.push(note.trim(), '')
+  lines.push(
+    '## PR comments to address',
+    'Reviewers left these comments on the PRs. Address each one in the code, or leave it and say why. In build-notes.md, add a "## PR comments" section with one line per label: "- C1: addressed", or "- C2: not changed: <why>".',
+    ''
+  )
+  for (const item of items) {
+    const where = item.path ? `${item.path}${item.line ? `:${item.line}` : ''}` : 'the PR conversation'
+    lines.push(`### ${item.label} · ${item.repo} #${item.prNumber} · ${where}${item.outdated ? ' (on code that has changed since)' : ''}`)
+    if (item.diffHunk) lines.push('```diff', ...item.diffHunk.split('\n').slice(-8), '```')
+    lines.push(...`${item.author}: ${item.body}`.split('\n').map((line) => `> ${line}`))
+    for (const reply of item.replies) lines.push(...`${reply.author}: ${reply.body}`.split('\n').map((line) => `> ${line}`))
+    lines.push('')
+  }
+  return lines.join('\n').trimEnd()
+}
+
+/** Build's answers in build-notes.md's "## PR comments" section, by label. Labels it didn't answer count as addressed. */
+export function prCommentOutcomes(buildNotes: string, labels: string[]): Map<string, { outcome: 'addressed' | 'explained'; note: string | null }> {
+  const outcomes = new Map<string, { outcome: 'addressed' | 'explained'; note: string | null }>()
+  const section = /^##\s+PR comments\s*$([\s\S]*?)(?=^##\s|(?![\s\S]))/im.exec(buildNotes)?.[1] ?? ''
+  for (const line of section.split('\n')) {
+    const match = /^\s*[-*]\s*(C\d+)\s*:\s*(.*)$/i.exec(line)
+    if (!match) continue
+    const answer = match[2].trim()
+    const explained = /^not changed\b/i.exec(answer)
+    outcomes.set(match[1].toUpperCase(), explained ? { outcome: 'explained', note: answer.replace(/^not changed\s*[:,-]?\s*/i, '') || null } : { outcome: 'addressed', note: null })
+  }
+  for (const label of labels) if (!outcomes.has(label)) outcomes.set(label, { outcome: 'addressed', note: null })
+  return outcomes
 }

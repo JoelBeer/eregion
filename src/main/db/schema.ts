@@ -313,5 +313,31 @@ export const migrations: string[] = [
     subject TEXT PRIMARY KEY,
     seen_at TEXT NOT NULL
   );
+  `,
+  // Whether each PR merges cleanly, as GitHub last said; the PR comments sent back to Build and what came of each;
+  // and what you've cleared from Home that GitHub doesn't track (a dismissed approval, a resolved PR comment).
+  `
+  ALTER TABLE pull_requests ADD COLUMN mergeable TEXT NOT NULL DEFAULT 'unknown';
+  ALTER TABLE pull_requests ADD COLUMN mergeable_checked_at TEXT;
+  CREATE TABLE pr_feedback (
+    id INTEGER PRIMARY KEY,
+    ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+    repo_id INTEGER NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('thread', 'comment')),
+    github_id TEXT NOT NULL,
+    label TEXT NOT NULL,
+    loop INTEGER NOT NULL,
+    sent_at TEXT NOT NULL DEFAULT (datetime('now')),
+    sent_head_sha TEXT,
+    outcome TEXT CHECK (outcome IN ('addressed', 'explained')),
+    note TEXT,
+    addressed_sha TEXT,
+    reply_url TEXT
+  );
+  CREATE INDEX pr_feedback_ticket ON pr_feedback(ticket_id);
+  CREATE TABLE inbox_marks (
+    key TEXT PRIMARY KEY,
+    marked_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
   `
 ]

@@ -11,7 +11,7 @@ function ago(iso: string): string {
 }
 
 function Chip({ children, tone = 'neutral', title }: { children: string; tone?: 'neutral' | 'amber' | 'info'; title?: string }): ReactElement {
-  const colours = { neutral: ['#F0F4F5', 'var(--ink-600)'], amber: ['var(--amber-100)', 'var(--amber-800)'], info: ['var(--aqua-50)', '#2F6F8F'] }[tone]
+  const colours = { neutral: ['var(--neutral-bg)', 'var(--ink-600)'], amber: ['var(--amber-100)', 'var(--amber-800)'], info: ['var(--aqua-50)', 'var(--info-text)'] }[tone]
   return (
     <span title={title} style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 999, background: colours[0], color: colours[1], whiteSpace: 'nowrap' }}>
       {children}

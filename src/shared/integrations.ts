@@ -150,4 +150,7 @@ export interface PullRequest {
   checkedAt: string | null
   mergedAt: string | null
   attempts: number
+  /** Whether it merges cleanly into its base, as GitHub last said. */
+  mergeable: 'clean' | 'conflicting' | 'unknown'
+  mergeableCheckedAt: string | null
 }
