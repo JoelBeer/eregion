@@ -4,6 +4,8 @@ A desktop app (Electron + React + TypeScript) that pulls Linear tickets and runs
 
 The spec lives outside the repo: the design doc (main tab, Screen specs, Stage prompts) at https://claude.ai/code/artifact/8246795b-206a-419f-95de-e1fa04cbacdf, the screens canvas at https://claude.ai/artifact/Qv9ro17FQoMrhRFzBqs6NJ and the design system at https://claude.ai/artifact/4G6q5KWFx7XnjbrH2q3WoR. Build progress and decisions: `docs/build-plan.md`.
 
+For what is built today, feature by feature, read the design doc's "What Eregion does today" tab first: https://claude.ai/artifact/H63Vcw36DoMyFM2WUwoZvn#32c2bf3b-60a4. The other tabs are the design as planned. When a change adds or alters a feature, update that tab too.
+
 ## Layout
 
 - `src/main`: the Electron main process. Owns every process, git, the database and integrations.
