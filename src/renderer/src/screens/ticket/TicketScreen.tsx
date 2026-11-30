@@ -351,7 +351,8 @@ export function TicketScreen({ projectId, ticketId, tab, thread = null }: { proj
     const member = crewForStage(stage, crew)
     return {
       label: `${stage.name}${member ? ` · ${member.name}` : ''}`,
-      state: ticket.stage === 'done' || (currentIndex >= 0 && index < currentIndex) ? 'done' : index === currentIndex ? 'current' : 'todo'
+      // A ticket closed in Plan as no change needed went through Plan only.
+      state: (ticket.stage === 'done' && (ticket.outcome !== 'no-change' || stage.kind === 'plan')) || (currentIndex >= 0 && index < currentIndex) ? 'done' : index === currentIndex ? 'current' : 'todo'
     }
   })
   const stage = stages[currentIndex]
@@ -365,8 +366,11 @@ export function TicketScreen({ projectId, ticketId, tab, thread = null }: { proj
   const carryOnHint = resumesStage ? `Enter carries on ${viewedCrew?.name ?? 'the agent'}'s conversation in ${stage?.name}` : `Enter asks ${viewedCrew?.name ?? 'the agent'} about this work (read-only)`
   const nextStage = currentIndex >= 0 ? (stages[currentIndex + 1] ?? null) : null
   const builder = crewForStage(nextStage ?? undefined, crew)
-  const session = (ticket.stage !== 'done' || runId !== null) && (
+  const session = (extras: { footer?: ReactNode; prefill?: { text: string; at: number } } = {}): ReactNode =>
+    (ticket.stage !== 'done' || runId !== null) && (
     <SessionPanel
+      footer={extras.footer}
+      prefill={extras.prefill}
       crew={viewedCrew}
       view={view}
       onSend={canCarryOn ? (text, dictated) => window.eregion.continueTicketConversation(ticketId, text, dictated) : undefined}
@@ -458,7 +462,7 @@ export function TicketScreen({ projectId, ticketId, tab, thread = null }: { proj
         </section>
       )}
       {ticket.stage === 'backlog' && <LinearDetails ticket={ticket} />}
-      {ticket.stage === 'done' && <DoneSummary prs={prs} runs={detail.runs} />}
+      {ticket.stage === 'done' && <DoneSummary prs={prs} runs={detail.runs} noChange={ticket.outcome === 'no-change'} />}
 
       <StopBanner ticket={ticket} crew={crewForStage(stage, crew)} />
       <PrFeedback ticket={ticket} prs={prs} canSendBack={Boolean(stage && (stage.kind === 'pr' || stage.kind === 'ci' || ticket.waitingFor === 'manual-review' || ticket.waitingFor === 'approval'))} picking={picking} onPicking={setPicking} />
@@ -504,10 +508,11 @@ export function TicketScreen({ projectId, ticketId, tab, thread = null }: { proj
                   nextStage={nextStage}
                   wantsSpec={writesSpec(detail.stages)}
                   conversation={session}
+                  viewingLatest={runId === (detail.runs.at(-1)?.id ?? null)}
                   onChange={(text, dictated) => window.eregion.continueTicketConversation(ticketId, text, dictated)}
                 />
               ) : (
-                session
+                session()
               )}
               {stage?.kind === 'pr' && <PrPanel ticket={ticket} prs={prs} descriptions={outputs?.prDescriptions ?? {}} nextStage={nextStage} sendBackTo={sendBackTarget(stages, stage.id) ?? null} />}
               {stage?.kind === 'ci' && <CiPanel ticket={ticket} prs={prs} stage={stage} sendBackTo={sendBackTarget(stages, stage.id) ?? null} />}

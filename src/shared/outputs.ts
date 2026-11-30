@@ -23,6 +23,8 @@ export interface ParsedPlan {
   questions: PlanQuestion[]
   decisions: string[]
   doneWhen: string[]
+  /** Every repo is marked "none": nothing to build, so the ticket can close as no change needed. */
+  noChange: boolean
   problems: string[]
 }
 
@@ -86,8 +88,9 @@ export function parsePlan(markdown: string, repoNames: string[]): ParsedPlan {
     for (const repo of repos) {
       if (!repoNames.includes(repo.name)) problems.push(`"${repo.name}" isn't a repo in this project`)
     }
-    if (repos.length > 0 && !repos.some((repo) => repo.changes)) problems.push('No repo is marked "changes"')
   }
+  // Nothing to build isn't a problem with the file: it blocks starting Build, and lets the ticket close instead.
+  const noChange = repos.length > 0 && !repos.some((repo) => repo.changes)
 
   const changing = new Set(repos.filter((repo) => repo.changes).map((repo) => repo.name))
   const steps = topLevelBullets(parts.get('Steps')).map((item) => {
@@ -113,6 +116,7 @@ export function parsePlan(markdown: string, repoNames: string[]): ParsedPlan {
     questions,
     decisions: bullets(parts.get('Decided while planning')),
     doneWhen: bullets(parts.get('Done when')),
+    noChange,
     problems
   }
 }
@@ -150,10 +154,32 @@ export function specApprovalBlockers(markdown: string | null): string[] {
   return parseSpec(markdown).problems.map((problem) => `spec.md: ${problem}`)
 }
 
-/** Approval needs a valid plan with every question answered. */
-export function planApprovalBlockers(plan: ParsedPlan): string[] {
+const NO_REPO_CHANGES = 'No repo is marked "changes"'
+
+function openQuestionBlockers(plan: ParsedPlan): string[] {
   const open = plan.questions.filter((question) => !question.answered).length
-  return [...plan.problems, ...(open > 0 ? [open === 1 ? '1 open question still needs an answer' : `${open} open questions still need an answer`] : [])]
+  return open > 0 ? [open === 1 ? '1 open question still needs an answer' : `${open} open questions still need an answer`] : []
+}
+
+/** Approval needs a valid plan that changes at least one repo, with every question answered. */
+export function planApprovalBlockers(plan: ParsedPlan): string[] {
+  return [...plan.problems, ...(plan.noChange ? [NO_REPO_CHANGES] : []), ...openQuestionBlockers(plan)]
+}
+
+/** Closing as no change needed takes a valid plan with every repo marked "none", no steps, and every question answered. */
+export function noChangeBlockers(plan: ParsedPlan): string[] {
+  return [
+    ...plan.problems,
+    ...(plan.noChange ? [] : ['A repo is still marked "changes"']),
+    ...(plan.noChange && plan.steps.length > 0 ? ['Steps still lists work, though no repo changes'] : []),
+    ...openQuestionBlockers(plan)
+  ]
+}
+
+/** What goes to the tracker when a ticket closes with nothing to build: what the planner found, and why. */
+export function noChangeFindings(plan: ParsedPlan): string {
+  const decided = plan.decisions.map((decision) => `- ${decision}`).join('\n')
+  return ['**Closed in Eregion: no change needed**', plan.summary, decided].filter(Boolean).join('\n\n')
 }
 
 export interface ParsedBuildNotes {

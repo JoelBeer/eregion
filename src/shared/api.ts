@@ -213,6 +213,16 @@ export interface EregionApi {
   createTicket(projectId: number, title: string, description: string): Promise<Ticket>
   startTicket(ticketId: number): Promise<void>
   approvePlan(ticketId: number): Promise<void>
+  /**
+   * Saves your answers to the planner's question cards (questions.json). Once no card is left open the planner
+   * gets them together in one message.
+   */
+  answerQuestions(ticketId: number, answers: { id: string; options: string[]; text: string | null }[]): Promise<void>
+  /**
+   * Closes a ticket in Plan as no change needed: the planner's findings go to the tracker and the ticket is Done,
+   * with nothing built. `pick` is the option chosen on a question card that ends the ticket this way.
+   */
+  closeNoChange(ticketId: number, pick?: { questionId: string; optionId: string }): Promise<void>
   approveReview(ticketId: number): Promise<void>
   approveStage(ticketId: number): Promise<void>
   sendBack(ticketId: number, note: string): Promise<void>
@@ -446,6 +456,8 @@ export const API_METHODS = [
   'createTicket',
   'startTicket',
   'approvePlan',
+  'answerQuestions',
+  'closeNoChange',
   'approveReview',
   'approveStage',
   'sendBack',

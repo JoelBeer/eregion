@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseBuildNotes, parseCiFix, parseFixes, parsePlan, parsePrDescription, parseReview, parseReviewerNotes, parseSpec, planApprovalBlockers, specApprovalBlockers } from './outputs'
+import { noChangeBlockers, noChangeFindings, parseBuildNotes, parseCiFix, parseFixes, parsePlan, parsePrDescription, parseReview, parseReviewerNotes, parseSpec, planApprovalBlockers, specApprovalBlockers } from './outputs'
 
 const PLAN = `# WM-12 · Hints after two wrong tries
 
@@ -83,8 +83,20 @@ describe('parsePlan', () => {
     ])
   })
 
-  it('needs at least one repo to change', () => {
-    expect(parsePlan(PLAN.replace('word-magic: changes', 'word-magic: none').replace(/\[word-magic\] /g, '[word-magic] '), ['word-magic']).problems).toContain('No repo is marked "changes"')
+  it('needs at least one repo to change before it can be approved, and can close as no change needed instead', () => {
+    const plan = parsePlan(PLAN.replace('word-magic: changes', 'word-magic: none'), ['word-magic'])
+    expect(plan.noChange).toBe(true)
+    expect(planApprovalBlockers(plan)).toContain('No repo is marked "changes"')
+    // Steps for a repo that doesn't change are still a problem with the file.
+    expect(noChangeBlockers(plan).some((problem) => problem.includes('isn\'t marked "changes"'))).toBe(true)
+    expect(noChangeBlockers(parsePlan(PLAN, ['word-magic']))).toContain('A repo is still marked "changes"')
+  })
+
+  it('closes a plan with nothing to build, and says what was found', () => {
+    const markdown = ['# WM-2 · Fix the folder', '', 'The fix already landed with WM-1.', '', '## Affected repos', '- word-magic: none · already fixed', '', '## Steps', '', '## Open questions', '- [x] Close it?', '', '## Decided while planning', '- CI is passing on main.', '', '## Done when', '- Nothing to check.'].join('\n')
+    const plan = parsePlan(markdown, ['word-magic'])
+    expect(noChangeBlockers(plan)).toEqual([])
+    expect(noChangeFindings(plan)).toBe('**Closed in Eregion: no change needed**\n\nThe fix already landed with WM-1.\n\n- CI is passing on main.')
   })
 })
 

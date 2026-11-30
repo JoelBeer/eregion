@@ -1,8 +1,10 @@
 import type { PrStore } from './pipeline/prs'
 import type { EregionApi } from '@shared/api'
 import { ticketCard } from '@shared/cards'
-import { parseBuildNotes, parseFixes, parsePlan, parseReview, parseSpec } from '@shared/outputs'
+import { noChangeBlockers, parseBuildNotes, parseFixes, parsePlan, parseReview, parseSpec } from '@shared/outputs'
 import { REVIEWER_NOTES } from '@shared/pipeline'
+import { parseQuestions, questionsFileProblems } from '@shared/questions'
+import { QUESTIONS_FILE } from './pipeline/engine'
 import { reviewerNoteTags, ticketSubject } from '@shared/diffReview'
 import type { DiffFile, RepoDiff, TicketOutputs } from '@shared/ticketDetail'
 import type { Ticket, TicketCard } from '@shared/tickets'
@@ -28,6 +30,8 @@ export type TicketsApi = Pick<
   | 'createTicket'
   | 'startTicket'
   | 'approvePlan'
+  | 'answerQuestions'
+  | 'closeNoChange'
   | 'approveReview'
   | 'approveStage'
   | 'sendBack'
@@ -142,14 +146,15 @@ export function createTicketsApi(deps: TicketsApiDeps): TicketsApi {
     const repoNames = project.repos.map((repo) => repo.name)
     const dir = await engine.outputsDir(ticket)
     const read = (name: string): Promise<string | null> => engine.readOutput(ticket, name)
-    const [planText, specText, notesText, reviewText, fixesText, reviewerNotes, buildLog] = await Promise.all([
+    const [planText, specText, notesText, reviewText, fixesText, reviewerNotes, buildLog, questionsText] = await Promise.all([
       read('plan.md'),
       read('spec.md'),
       read('build-notes.md'),
       read('review.json'),
       read('fixes.json'),
       read(REVIEWER_NOTES),
-      read('build-log.md')
+      read('build-log.md'),
+      read(QUESTIONS_FILE)
     ])
     const plan = planText === null ? null : parsePlan(planText, repoNames)
     const spec = specText === null ? null : parseSpec(specText)
@@ -182,7 +187,9 @@ export function createTicketsApi(deps: TicketsApiDeps): TicketsApi {
       reviewerNotes,
       buildLog,
       dir,
-      plan: plan && planText !== null ? { markdown: planText, parsed: plan, blockers: await engine.approvalBlockers(ticket, plan) } : null,
+      plan: plan && planText !== null ? { markdown: planText, parsed: plan, blockers: await engine.approvalBlockers(ticket, plan), noChangeBlockers: noChangeBlockers(plan) } : null,
+      // Cards only from a file that's valid for this plan; otherwise the questions show as plain text.
+      questions: questionsText !== null && plan && questionsFileProblems(questionsText, plan.questions).length === 0 ? parseQuestions(questionsText).questions : null,
       spec: spec && specText !== null ? { markdown: specText, parsed: spec } : null,
       buildNotes: notesText === null ? null : { markdown: notesText, parsed: parseBuildNotes(notesText) },
       review: reviewText === null || !review ? null : { text: reviewText, review: review.review, problems: review.problems },
@@ -247,6 +254,8 @@ export function createTicketsApi(deps: TicketsApiDeps): TicketsApi {
     },
     startTicket: (ticketId) => background(deps, ticketId, () => engine.start(ticketId)),
     approvePlan: (ticketId) => engine.approvePlan(ticketId),
+    answerQuestions: (ticketId, answers) => engine.answerQuestions(ticketId, answers),
+    closeNoChange: (ticketId, pick) => engine.closeNoChange(ticketId, pick),
     approveReview: (ticketId) => background(deps, ticketId, () => engine.approveReview(ticketId)),
     approveStage: (ticketId) => background(deps, ticketId, () => engine.approveStage(ticketId)),
     sendBack: (ticketId, note) => background(deps, ticketId, () => engine.sendBack(ticketId, note)),

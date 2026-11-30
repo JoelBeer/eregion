@@ -1,5 +1,5 @@
 import type { Project } from '@shared/model'
-import { DEFAULT_SOURCE_PUSH, importRules, sourceOf, type Connection } from '@shared/sources'
+import { DEFAULT_SOURCE_PUSH, importRules, NO_CHANGE_STATUS, sourceOf, type Connection } from '@shared/sources'
 import type { Connections } from './connections'
 import { restJson } from './connections'
 import type { FetchLike } from './linear'
@@ -225,6 +225,10 @@ export class JiraSource implements TicketSource {
   readonly hooks: TicketSource['hooks'] = {
     stageEntered: (ticket, stage, project) => this.moveTo(ticket.key, project, stage.id),
     ticketDone: (ticket, project) => this.moveTo(ticket.key, project, 'done'),
+    closedNoChange: async (ticket, findings, project) => {
+      await this.client(project).comment(ticket.key, findings.replace(/\*\*/g, ''))
+      await this.moveTo(ticket.key, project, NO_CHANGE_STATUS)
+    },
     planApproved: async (ticket, markdown, project) => {
       if ({ ...DEFAULT_SOURCE_PUSH, ...sourceOf(project).push }.planComment) await this.client(project).comment(ticket.key, `Plan approved in Eregion\n\n${markdown.trim()}`)
     },

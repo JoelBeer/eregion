@@ -159,6 +159,10 @@ export class GitHubIssuesSource implements TicketSource {
       const { repo, number } = await this.relabel(project, ticket.linearId as string, null)
       await this.gh(project, ['issue', 'close', String(number), '-R', repo, '--comment', 'Done in Eregion: the pull requests merged.'])
     },
+    closedNoChange: async (ticket, findings, project) => {
+      const { repo, number } = await this.relabel(project, ticket.linearId as string, null)
+      await this.gh(project, ['issue', 'close', String(number), '-R', repo, '--reason', 'not planned', '--comment', findings])
+    },
     planApproved: async (ticket, markdown, project) => {
       if (!{ ...DEFAULT_SOURCE_PUSH, ...sourceOf(project).push }.planComment) return
       const [repo, number] = (ticket.linearId as string).split('#')

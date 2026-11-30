@@ -39,7 +39,7 @@ Labels and fields: {{ticket.labels}}
 How to plan:
 1. Explore first. Read the code each repo would need to change: routes, models, components, migrations and tests. Work out which repos the ticket really touches. It may be one of them or all of them.
 2. Write a first draft of plan.md straight away and keep it up to date as you learn more. {{user.name}} sees it update live.
-3. Ask only the questions whose answers would change the plan. Ask them together, numbered, in one message, and add each one to the Open questions checklist. For everything else, make a sensible assumption and record it under Decided while planning.
+3. Ask only the questions whose answers would change the plan. Ask them together, in one turn: add each one to the Open questions checklist and to questions.json (described below), and tell {{user.name}} how many there are. For everything else, make a sensible assumption and record it under Decided while planning.
 4. When {{user.name}} answers, tick that question, record the decision under Decided while planning and update the steps.
 5. When every question is ticked, say the plan is ready for approval and stop. Never tick a question that {{user.name}} hasn't answered. Eregion only enables approval when no question is open.
 
@@ -240,6 +240,21 @@ What's wrong or missing today, from the user's side, in a few sentences.
 
 ## Out of scope
 - <what this ticket deliberately leaves alone>`,
+  questions: `{
+  "questions": [
+    {
+      "id": "q1",
+      "title": "<the question, as one short line>",
+      "context": "<one or two sentences on why it matters or what it changes>",
+      "kind": "single",
+      "options": [
+        { "id": "a", "label": "<a short name for this choice>", "detail": "<one sentence on what it means>" },
+        { "id": "b", "label": "<the choice you would pick>", "detail": "<one sentence, with why you would pick it>", "recommended": true }
+      ],
+      "answer": null
+    }
+  ]
+}`,
   spec_audit: `"spec": [
     { "id": "S1", "status": "met", "evidence": "GET /api/invoices/12/download as another team returns 403 (ran it against the app); InvoiceDownloadTest covers it." },
     { "id": "S2", "status": "not-met", "evidence": "The CSV export still uses the old column order. Raised as r1-2." }
@@ -371,6 +386,27 @@ Write How to test from the spec's behaviours that this repo's changes affect, as
   context: `The approved spec, for what this ticket must do:
 {{outputs.spec}}`
 } as const
+
+/**
+ * Added to the Plan stage's own prompt, so custom prompts get it too: questions as data (questions.json), which
+ * Eregion shows as cards, and how to say that a ticket needs no change.
+ */
+export const QUESTIONS_PROMPT = `Questions as cards. Whenever you add a question to the Open questions checklist, also write it to {{outputs.dir}}/questions.json. Eregion shows each one to {{user.name}} as a card with buttons, and sends you the answers together in one message, like "Q1: <the choice>. Q2: something else: <their words>."
+- "id" is "q" and the question's place in the Open questions checklist: the first item is q1, the second q2, whether ticked or not. Keep the file and the checklist in the same order.
+- "kind" is "single" (pick one), "multi" (pick several) or "text" (no options). Give two to five options whenever the choices can be named. Use "text" only when the answer can't be listed, such as a name or a number.
+- When you have a view, mark the option you would pick with "recommended": true and give the reason in its "detail". At most one for "single". Leave it out when you have no view.
+- Never write "answer": Eregion does. Keep every question and its "answer" in the file as they are when you add a follow-up question.
+- Don't repeat the questions in your message. Say what you found and how many questions there are.
+
+questions.json format:
+{{format.questions}}
+
+When nothing needs changing. If you find the ticket needs no work (it's already fixed, it's a duplicate of finished work, or it asks for what already exists), say so rather than inventing work:
+- If {{user.name}} should decide, ask it as a question and add "outcome": "no-change" to the option that means "close this with no change".
+- If it's clear, or once {{user.name}} picks that option, write plan.md with every repo marked "none", nothing under Steps, every question ticked, and what you checked and why nothing is needed under Decided while planning. Eregion then offers to close the ticket with your findings instead of starting a build.`
+
+/** What the planner is told when you close a ticket as no change needed before plan.md says so. */
+export const NO_CHANGE_MESSAGE = `This ticket needs no change, and I'm closing it. Finish plan.md now: mark every repo "none", leave nothing under Steps, tick every open question, and put what you checked and why nothing is needed under Decided while planning. Don't ask anything else.`
 
 /** Fills a stage prompt: the preamble, the stage text, then house rules, with formats inlined. */
 export function composePrompt(stagePrompt: string, houseRules: string, includePreamble = true): string {

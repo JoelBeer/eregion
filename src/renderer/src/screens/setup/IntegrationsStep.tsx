@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactElement } from 'react'
 import { DEFAULT_IMPORT_STATE_TYPES, type ImportAssignees, type LinearState, type LinearStateType, type LinearStatus, type LinearTeam, type LinearUser } from '@shared/integrations'
 import { DEFAULT_LINEAR_PUSH, type GithubProjectConfig, type LinearProjectConfig } from '@shared/model'
-import { DEFAULT_SOURCE_PUSH, importRules, sourceOf, SOURCE_NAMES, type ImportRules, type TicketSourceConfig, type TicketSourceKind } from '@shared/sources'
+import { DEFAULT_SOURCE_PUSH, importRules, NO_CHANGE_STATUS, sourceOf, SOURCE_NAMES, type ImportRules, type TicketSourceConfig, type TicketSourceKind } from '@shared/sources'
 import { Switch } from '../../components/ui'
 import { errorMessage, useAction, useQuery } from '../../hooks'
 import { href } from '../../router'
@@ -245,7 +245,7 @@ function LinearSection({ project, save, source, saveSource }: { project: StepPro
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <span className="label">Linear status when a ticket enters each stage</span>
           <div style={{ display: 'grid', gridTemplateColumns: '170px minmax(0, 320px)', gap: '8px 12px', alignItems: 'center' }}>
-            {[...stages.map((stage) => ({ id: stage.id, name: stage.name })), { id: 'done', name: 'Done (merged)' }].map((stage) => (
+            {[...stages.map((stage) => ({ id: stage.id, name: stage.name })), { id: 'done', name: 'Done (merged)' }, { id: NO_CHANGE_STATUS, name: 'No change needed' }].map((stage) => (
               <div key={stage.id} style={{ display: 'contents' }}>
                 <span>{stage.name}</span>
                 <select
@@ -259,7 +259,7 @@ function LinearSection({ project, save, source, saveSource }: { project: StepPro
                     save({ ...linear, statusByStage })
                   }}
                 >
-                  <option value="">Don't change it</option>
+                  <option value="">{stage.id === NO_CHANGE_STATUS ? "The team's Canceled status" : "Don't change it"}</option>
                   {states?.map((state) => (
                     <option key={state.id} value={state.id}>
                       {state.name}
@@ -325,7 +325,7 @@ function JiraStatuses({ project, source, save }: { project: StepProps['project']
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       <span className="label">Jira status when a ticket enters each stage</span>
       <div style={{ display: 'grid', gridTemplateColumns: '170px minmax(0, 320px)', gap: '8px 12px', alignItems: 'center' }}>
-        {[...stages.map((stage) => ({ id: stage.id, name: stage.name })), { id: 'done', name: 'Done (merged)' }].map((stage) => (
+        {[...stages.map((stage) => ({ id: stage.id, name: stage.name })), { id: 'done', name: 'Done (merged)' }, { id: NO_CHANGE_STATUS, name: 'No change needed' }].map((stage) => (
           <div key={stage.id} style={{ display: 'contents' }}>
             <span>{stage.name}</span>
             <select

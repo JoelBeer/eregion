@@ -27,6 +27,7 @@ const base: Ticket = {
   affectedRepos: ['app'],
   currentRunId: 3,
   planApprovedAt: null,
+  outcome: null,
   createdAt: '',
   updatedAt: ''
 }

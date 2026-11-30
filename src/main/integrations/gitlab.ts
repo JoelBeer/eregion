@@ -257,6 +257,11 @@ export class GitLabIssuesSource implements TicketSource {
       await this.client(project).note(path, Number(iid), 'Done in Eregion: the merge requests merged.')
       await this.relabel(project, ticket.linearId as string, null, true)
     },
+    closedNoChange: async (ticket, findings, project) => {
+      const [path, iid] = (ticket.linearId as string).split('#')
+      await this.client(project).note(path, Number(iid), findings)
+      await this.relabel(project, ticket.linearId as string, null, true)
+    },
     planApproved: async (ticket, markdown, project) => {
       if (!{ ...DEFAULT_SOURCE_PUSH, ...sourceOf(project).push }.planComment) return
       const [path, iid] = (ticket.linearId as string).split('#')

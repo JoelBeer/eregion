@@ -1,6 +1,7 @@
 import type { Environment } from './environment'
 import type { Fix, ParsedBuildNotes, ParsedPlan, ParsedSpec, Review } from './outputs'
 import type { StageConfig } from './pipeline'
+import type { QuestionCard } from './questions'
 import type { RunSummary } from './runs'
 import type { TicketCard } from './tickets'
 
@@ -14,7 +15,9 @@ export interface TicketDetail {
 
 export interface TicketOutputs {
   dir: string
-  plan: { markdown: string; parsed: ParsedPlan; blockers: string[] } | null
+  plan: { markdown: string; parsed: ParsedPlan; blockers: string[]; /** What stops it closing as no change needed. */ noChangeBlockers: string[] } | null
+  /** The planner's questions as cards, from questions.json. Null when there's no file, or it can't be used: the questions then show as plain text. */
+  questions: QuestionCard[] | null
   /** spec.md, when the ticket has one. */
   spec: { markdown: string; parsed: ParsedSpec } | null
   buildNotes: { markdown: string; parsed: ParsedBuildNotes } | null

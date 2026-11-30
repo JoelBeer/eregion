@@ -309,7 +309,7 @@ export function CiPanel({ ticket, prs, stage, sendBackTo }: { ticket: Ticket; pr
 }
 
 /** What a finished ticket shows first: what merged, its last checks, and what it cost. */
-export function DoneSummary({ prs, runs }: { prs: PullRequest[]; runs: RunSummary[] }): ReactElement {
+export function DoneSummary({ prs, runs, noChange = false }: { prs: PullRequest[]; runs: RunSummary[]; noChange?: boolean }): ReactElement {
   const mergedAt = prs
     .map((pr) => pr.mergedAt)
     .filter(Boolean)
@@ -322,7 +322,7 @@ export function DoneSummary({ prs, runs }: { prs: PullRequest[]; runs: RunSummar
     <section className="panel" aria-label="Done">
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         <h2 style={{ fontSize: 17 }}>Done</h2>
-        <StatusPill status="passed">{merged ? (prs.length === 1 ? 'Merged' : 'All merged') : 'Done'}</StatusPill>
+        <StatusPill status="passed">{noChange ? 'No change needed' : merged ? (prs.length === 1 ? 'Merged' : 'All merged') : 'Done'}</StatusPill>
         {mergedAt && (
           <span className="muted" style={{ fontSize: 13 }}>
             {new Date(mergedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
@@ -335,7 +335,7 @@ export function DoneSummary({ prs, runs }: { prs: PullRequest[]; runs: RunSummar
           {pr.checks.length > 0 && <ChecksList pr={pr} requiredOnly={false} />}
         </div>
       ))}
-      <span>The environment was torn down and its slot freed. The branch is kept.</span>
+      <span>{noChange ? "Closed in Plan: nothing needed changing, so nothing was built. The planner's findings are in plan.md, on the Outputs tab." : 'The environment was torn down and its slot freed. The branch is kept.'}</span>
       <span className="muted" style={{ fontSize: 13 }}>
         {runs.length} {runs.length === 1 ? 'run' : 'runs'}
         {cost > 0 ? ` · $${cost.toFixed(2)} of Claude usage` : ''}

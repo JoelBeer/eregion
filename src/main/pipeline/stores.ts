@@ -105,6 +105,7 @@ interface TicketRow {
   affected_repos: string
   current_run_id: number | null
   plan_approved_at: string | null
+  outcome: 'no-change' | null
   created_at: string
   updated_at: string
 }
@@ -134,6 +135,7 @@ function toTicket(row: TicketRow): Ticket {
     affectedRepos: JSON.parse(row.affected_repos) as string[],
     currentRunId: row.current_run_id,
     planApprovedAt: row.plan_approved_at,
+    outcome: row.outcome,
     createdAt: row.created_at,
     updatedAt: row.updated_at
   }
@@ -172,7 +174,8 @@ const COLUMNS: Record<keyof TicketPatch, string> = {
   branch: 'branch',
   affectedRepos: 'affected_repos',
   currentRunId: 'current_run_id',
-  planApprovedAt: 'plan_approved_at'
+  planApprovedAt: 'plan_approved_at',
+  outcome: 'outcome'
 }
 
 export class TicketStore {

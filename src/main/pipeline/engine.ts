@@ -1,9 +1,10 @@
 import { usageLimitDetail, usageLimitMessage } from '@shared/agent'
 import type { Environment } from '@shared/environment'
 import { branchName, type Project, type Repo } from '@shared/model'
-import { parseBuildNotes, parseFixes, parsePlan, parseReview, parseReviewerNotes, parseSpec, planApprovalBlockers, specApprovalBlockers, type ParsedBuildNotes, type ParsedPlan, type Review } from '@shared/outputs'
+import { noChangeBlockers, noChangeFindings, parseBuildNotes, parseFixes, parsePlan, parseReview, parseReviewerNotes, parseSpec, planApprovalBlockers, specApprovalBlockers, type ParsedBuildNotes, type ParsedPlan, type Review } from '@shared/outputs'
 import { isGenericStage, nextStage, readsVerdict, REVIEWER_NOTES, sendBackTarget, stageAccess, stageById, verdictFile, writesSpec, type StageConfig, type StageKind } from '@shared/pipeline'
-import { composePrompt, SPEC_PROMPTS } from '@shared/prompts'
+import { composePrompt, NO_CHANGE_MESSAGE, QUESTIONS_PROMPT, SPEC_PROMPTS } from '@shared/prompts'
+import { answersMessage, isOpen, parseQuestions, questionNumber, questionsFileProblems, withAnswers, type QuestionAnswer } from '@shared/questions'
 import type { CrewMember } from '@shared/runs'
 import { nextFreeSlot } from '@shared/slots'
 import { render } from '@shared/template'
@@ -38,8 +39,13 @@ export interface Integrations {
   /** The build log, written once the PRs are open (build-log.md). */
   buildLogReady?(ticket: Ticket, markdown: string, project: Project): Promise<void>
   ticketDone?(ticket: Ticket, project: Project): Promise<void>
+  /** Closed in Plan with nothing to build: the planner's findings go to the tracker, with the status for it. */
+  closedNoChange?(ticket: Ticket, findings: string, project: Project): Promise<void>
   notify?(title: string, body: string): void
 }
+
+/** The planner's questions as data, beside plan.md. */
+export const QUESTIONS_FILE = 'questions.json'
 
 export type StageHandler = (ticket: Ticket, stage: StageConfig, note?: string) => Promise<void>
 
@@ -86,6 +92,8 @@ export class PipelineEngine {
   private readonly pendingMerges = new Set<number>()
   /** The merges Build is resolving, per ticket: each repo's worktree and the files that conflicted. */
   private readonly merging = new Map<number, BaseMerge[]>()
+  /** Tickets you closed as no change needed, waiting for the planner to finish the plan that says so. */
+  private readonly closing = new Set<number>()
   private readonly locks = new Map<number, Promise<unknown>>()
   private readonly runnerFor: RunnerFor
 
@@ -224,7 +232,7 @@ export class PipelineEngine {
     }
     const spec = await this.readOutput(ticket, 'spec.md')
     all['outputs.spec'] = spec ?? ''
-    const additions = [this.specPrompt(ticket, stage, spec !== null), await this.commitMessagePrompt(ticket, stage)].filter(Boolean)
+    const additions = [stage.kind === 'plan' ? QUESTIONS_PROMPT : null, this.specPrompt(ticket, stage, spec !== null), await this.commitMessagePrompt(ticket, stage)].filter(Boolean)
     return render(composePrompt([stage.goal, ...additions].join('\n\n'), this.deps.settings.houseRules(project)), (name) => all[name] ?? '').text
   }
 
@@ -568,8 +576,23 @@ export class PipelineEngine {
         return
       }
       const plan = this.plan(current, markdown)
+      // You closed the ticket as no change needed, and the planner has now finished the plan that says so.
+      if (this.closing.delete(current.id)) {
+        const blockers = noChangeBlockers(plan)
+        if (blockers.length === 0) await this.finishNoChange(current, plan)
+        else this.needsYou(current, 'approval', `Not closed yet: ${blockers[0]}`)
+        return
+      }
       const open = plan.questions.filter((question) => !question.answered).length
+      // Questions are data too (questions.json), so the conversation can show them as cards. A file that's
+      // still wrong after one fix never blocks planning: the questions show as plain text instead.
+      const questions = await this.readOutput(current, QUESTIONS_FILE)
+      if (open > 0 || questions !== null) {
+        const problems = questionsFileProblems(questions, plan.questions)
+        if (problems.length > 0 && this.requestFix(runId, QUESTIONS_FILE, problems)) return
+      }
       if (open > 0) this.needsYou(current, 'answers', `${open} ${open === 1 ? 'question' : 'questions'} waiting for you`)
+      else if (plan.noChange && noChangeBlockers(plan).length === 0) this.needsYou(current, 'approval', 'The plan says nothing needs changing. Close the ticket, or ask for a plan')
       else {
         const blockers = await this.approvalBlockers(current, plan)
         const what = writesSpec(this.stages(current)) ? 'The plan and spec are' : 'The plan is'
@@ -606,6 +629,108 @@ export class PipelineEngine {
       }
       await this.advance(ticket)
     })
+  }
+
+  /**
+   * Records your answers to the planner's questions in questions.json. Once no card is left open, the planner gets
+   * them together in one message ("Q1: … Q2: …"), which saves it a turn per question. Changing an answer it has
+   * already had tells it straight away.
+   */
+  answerQuestions(ticketId: number, answers: { id: string; options: string[]; text: string | null }[]): Promise<void> {
+    return this.serial(ticketId, async () => {
+      const ticket = this.deps.tickets.get(ticketId)
+      if (this.stage(ticket)?.kind !== 'plan') throw new Error(`${ticket.key} isn't in Plan`)
+      const source = await this.readOutput(ticket, QUESTIONS_FILE)
+      const cards = source === null ? [] : parseQuestions(source).questions
+      const changed: Record<string, QuestionAnswer> = {}
+      let revised = false
+      for (const answer of answers) {
+        const card = cards.find((item) => item.id === answer.id)
+        if (!card) throw new Error(`There's no question ${answer.id} to answer`)
+        const options = answer.options.filter((id) => card.options.some((option) => option.id === id))
+        const text = answer.text?.trim() || null
+        if (options.length === 0 && !text) throw new Error('Choose an option or write an answer first')
+        if (card.kind === 'single' && options.length > 1) throw new Error(`${card.title} takes one answer`)
+        if (card.answer?.sent) revised = true
+        changed[card.id] = { options, text, sent: false }
+      }
+      await this.writeQuestions(ticket, source as string, changed)
+      const markdown = await this.readOutput(ticket, 'plan.md')
+      const planQuestions = markdown === null ? [] : this.plan(ticket, markdown).questions
+      const now = cards.map((card) => (card.id in changed ? { ...card, answer: changed[card.id] } : card))
+      const unsent = now.filter((card) => card.answer !== null && !card.answer.sent)
+      if (now.some((card) => isOpen(card, planQuestions)) || unsent.length === 0) {
+        this.deps.onTicketChanged(ticket)
+        return
+      }
+      // Marked as sent before the planner hears, so its own edit of the file can't be overwritten afterwards.
+      const mark = (sent: boolean): Record<string, QuestionAnswer> => Object.fromEntries(unsent.map((card) => [card.id, { ...(card.answer as QuestionAnswer), sent }]))
+      const saved = (await this.readOutput(ticket, QUESTIONS_FILE)) as string
+      await this.writeQuestions(ticket, saved, mark(true))
+      try {
+        await this.carryOn(ticketId, `${revised ? 'I changed my answer. ' : ''}${answersMessage(unsent)}`)
+      } catch (error) {
+        await this.writeQuestions(ticket, saved, mark(false))
+        this.deps.onTicketChanged(ticket)
+        throw error
+      }
+      this.deps.onTicketChanged(this.deps.tickets.get(ticketId))
+    })
+  }
+
+  private async writeQuestions(ticket: Ticket, source: string, answers: Record<string, QuestionAnswer>): Promise<void> {
+    const next = withAnswers(source, answers)
+    if (next === null) throw new Error("questions.json can't be read, so the answer wasn't saved. Answer in the conversation instead")
+    const runner = this.runner(this.project(ticket))
+    await runner.writeFile(runner.join(await this.outputsDir(ticket), QUESTIONS_FILE), next)
+  }
+
+  /**
+   * Closes a ticket in Plan because nothing needs changing: the planner's findings go to the tracker, the issue
+   * gets the project's status for it, and the ticket is Done without a worktree, a slot or a build.
+   * With `pick` (the option you chose on a question card), or when plan.md doesn't say so yet, the planner is first
+   * asked to finish the plan with every repo marked "none"; the ticket closes when that turn ends.
+   */
+  closeNoChange(ticketId: number, pick?: { questionId: string; optionId: string }): Promise<void> {
+    return this.serial(ticketId, async () => {
+      const ticket = this.deps.tickets.get(ticketId)
+      if (this.stage(ticket)?.kind !== 'plan') throw new Error(`${ticket.key} isn't in Plan`)
+      let chosen = ''
+      if (pick) {
+        const source = await this.readOutput(ticket, QUESTIONS_FILE)
+        const card = source === null ? undefined : parseQuestions(source).questions.find((item) => item.id === pick.questionId)
+        const option = card?.options.find((item) => item.id === pick.optionId)
+        if (!card || !option) throw new Error("That question isn't in questions.json any more")
+        if (option.outcome !== 'no-change') throw new Error(`"${option.label}" doesn't close the ticket`)
+        await this.writeQuestions(ticket, source as string, { [card.id]: { options: [option.id], text: null, sent: true } })
+        chosen = `Q${questionNumber(card.id)}: ${option.label}. `
+      }
+      const markdown = await this.readOutput(ticket, 'plan.md')
+      const plan = markdown === null ? null : this.plan(ticket, markdown)
+      if (plan && noChangeBlockers(plan).length === 0) {
+        await this.finishNoChange(ticket, plan)
+        return
+      }
+      this.closing.add(ticketId)
+      try {
+        await this.carryOn(ticketId, `${chosen}${NO_CHANGE_MESSAGE}`)
+      } catch (error) {
+        this.closing.delete(ticketId)
+        throw error
+      }
+    })
+  }
+
+  private async finishNoChange(ticket: Ticket, plan: ParsedPlan): Promise<void> {
+    ticket = this.endRun(ticket)
+    await this.keepHistory(ticket, 'plan.md', `plan-no-change-${ticket.loop}.md`)
+    try {
+      await this.deps.integrations?.closedNoChange?.(ticket, noChangeFindings(plan), this.project(ticket))
+    } catch (error) {
+      this.deps.tickets.log(ticket.id, 'warning', `Couldn't update the tracker: ${(error as Error).message}`)
+    }
+    await this.teardown(ticket)
+    this.update(ticket.id, { stage: 'done', status: 'done', outcome: 'no-change', affectedRepos: [], waitingFor: null, stopReason: null, stopDetail: null, currentRunId: null }, 'Closed: no change needed')
   }
 
   // ---------- Generic stages ----------
@@ -1092,7 +1217,12 @@ export class PipelineEngine {
    * ticket carries on as it was, and nothing is committed or pushed. Earlier runs can't be carried on.
    */
   continueConversation(ticketId: number, text: string, dictated = false): Promise<void> {
-    return this.serial(ticketId, async () => {
+    return this.serial(ticketId, () => this.carryOn(ticketId, text, dictated))
+  }
+
+  /** continueConversation's work, for callers that already hold the ticket's lock. */
+  private async carryOn(ticketId: number, text: string, dictated = false): Promise<void> {
+    {
       const message = text.trim()
       if (!message) throw new Error('Write something first')
       const ticket = this.deps.tickets.get(ticketId)
@@ -1139,7 +1269,7 @@ export class PipelineEngine {
       })
       this.deps.tickets.log(ticketId, 'pipeline', `You carried on ${member.name}'s conversation from ${runStage?.name ?? latest.stage} (read-only)`)
       this.deps.onTicketChanged(this.deps.tickets.get(ticketId))
-    })
+    }
   }
 
   /** Whether the ticket's next run carries on a paused conversation (so the stage keeps what it already wrote). */

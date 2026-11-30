@@ -1,6 +1,6 @@
 import { DEFAULT_IMPORT_STATE_TYPES, type ImportAssignees, type LinearIssue } from '@shared/integrations'
 import { DEFAULT_LINEAR_PUSH, type Project } from '@shared/model'
-import { importRules, labelsMatch, sourceOf } from '@shared/sources'
+import { importRules, labelsMatch, NO_CHANGE_STATUS, sourceOf } from '@shared/sources'
 import type { Connections } from './connections'
 import { descriptionWithPlan } from './hooks'
 import { LinearClient, type FetchLike } from './linear'
@@ -131,6 +131,13 @@ export class LinearSource implements TicketSource {
   readonly hooks: TicketSource['hooks'] = {
     stageEntered: (ticket, stage, project) => this.setState(ticket.linearId as string, project, stage.id),
     ticketDone: (ticket, project) => this.setState(ticket.linearId as string, project, 'done'),
+    closedNoChange: async (ticket, findings, project) => {
+      await this.client(project).comment(ticket.linearId as string, findings)
+      // The project's status for no change needed; the team's Canceled status when it hasn't chosen one.
+      const chosen = project.linear.statusByStage?.[NO_CHANGE_STATUS]
+      const stateId = chosen ?? (await this.client(project).states(project.linear.teamId as string)).find((state) => state.type === 'canceled')?.id
+      if (stateId) await this.client(project).updateIssue(ticket.linearId as string, { stateId })
+    },
     planApproved: async (ticket, markdown, project) => {
       const push = { ...DEFAULT_LINEAR_PUSH, ...project.linear.push }
       if (push.planComment) await this.client(project).comment(ticket.linearId as string, `**Plan approved in Eregion**\n\n${markdown.trim()}`)

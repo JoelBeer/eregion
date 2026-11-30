@@ -339,5 +339,9 @@ export const migrations: string[] = [
     key TEXT PRIMARY KEY,
     marked_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
+  `,
+  // How a finished ticket ended when it wasn't by merging: 'no-change' is closed in Plan with nothing to build.
+  `
+  ALTER TABLE tickets ADD COLUMN outcome TEXT;
   `
 ]

@@ -36,6 +36,7 @@ export interface TicketSourceConfig {
   pullFrom?: 'auto' | 'manual'
   rules?: ImportRules
   /** Jira: the status to move an issue to as it enters each stage (by stage id), and 'done'. */
+  /** The tracker status for each stage id, 'done', and NO_CHANGE_STATUS. */
   statusByStage?: Record<string, string>
   /** What goes back: the approved plan as a comment, and links to the pull requests. */
   push?: { planComment: boolean; prLinks: boolean }
@@ -117,3 +118,6 @@ export function connectionProblems(input: ConnectionInput, editing: boolean): st
   if (input.kind === 'linear' && input.token.trim() && !input.token.trim().startsWith('lin_api_')) problems.push('A Linear personal API key starts with lin_api_')
   return problems
 }
+
+/** The key in a project's status-per-stage settings for a ticket closed as no change needed. */
+export const NO_CHANGE_STATUS = 'no-change'

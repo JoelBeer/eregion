@@ -69,6 +69,8 @@ export interface Ticket {
   affectedRepos: string[]
   currentRunId: number | null
   planApprovedAt: string | null
+  /** How a finished ticket ended, when it wasn't by merging: closed in Plan because nothing needed changing. */
+  outcome: 'no-change' | null
   createdAt: string
   updatedAt: string
 }

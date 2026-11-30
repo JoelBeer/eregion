@@ -400,6 +400,63 @@ describe.skipIf(process.platform === 'win32')('PipelineEngine', () => {
     expect(tickets.logEntries(ticket.id).map((entry) => entry.message)).toEqual(expect.arrayContaining(['Paused Build', 'Resuming Build', expect.stringMatching(/^Build resumed with Rivet/)]))
   }, 60_000)
 
+  it('asks for a valid questions.json once, then sends your answers to the planner together', async () => {
+    const cards = (options: unknown[]) => JSON.stringify({ questions: [{ id: 'q1', title: 'Show the first letter?', kind: 'single', options, answer: null }] })
+    const two = [
+      { id: 'a', label: 'No hint', detail: 'Leave it.' },
+      { id: 'b', label: 'Yes, the first letter', detail: 'Easiest to read.', recommended: true }
+    ]
+    const { engine, tickets, runs, ticket } = await setup([
+      { when: 'Stage: Plan', once: true, write: { '{outputs}/plan.md': plan(false), '{outputs}/spec.md': HINT_SPEC, '{outputs}/questions.json': cards(two.slice(0, 1)) }, reply: 'One question.' },
+      { when: "questions.json isn't valid", once: true, write: { '{outputs}/questions.json': cards(two) }, reply: 'Fixed the file.' },
+      { when: 'Q1: Yes, the first letter.', once: true, write: { '{outputs}/plan.md': plan(true) }, reply: 'The plan is ready for approval.' }
+    ])
+    await engine.start(ticket.id)
+    const waiting = await until(tickets, ticket.id, (item) => item.waitingFor === 'answers')
+    const file = join(await engine.outputsDir(waiting), 'questions.json')
+    expect(runs.events(waiting.currentRunId as number).some((event) => event.kind === 'user' && event.text.includes('q1 needs two to five options'))).toBe(true)
+
+    await expect(engine.answerQuestions(ticket.id, [{ id: 'q9', options: ['a'], text: null }])).rejects.toThrow("There's no question q9 to answer")
+    await engine.answerQuestions(ticket.id, [{ id: 'q1', options: ['b'], text: null }])
+    await until(tickets, ticket.id, (item) => item.waitingFor === 'approval')
+    expect(JSON.parse(await readFile(file, 'utf8')).questions[0].answer).toEqual({ options: ['b'], text: null, sent: true })
+  }, 30_000)
+
+  it('closes a ticket in Plan as no change needed, with the findings sent to the tracker', async () => {
+    const nothing = `# WM-1 · Hints\n\nHints already shipped with WM-0.\n\n## Affected repos\n- app: none · already done\n\n## Steps\n\n## Open questions\n- [x] How should this finish?\n\n## Decided while planning\n- hint.txt is on main and its test passes.\n\n## Done when\n- Nothing to check.\n`
+    const cards = JSON.stringify({
+      questions: [
+        {
+          id: 'q1',
+          title: 'How should this finish?',
+          kind: 'single',
+          options: [
+            { id: 'a', label: 'Close with no code change', detail: 'Nothing to build.', outcome: 'no-change' },
+            { id: 'b', label: 'Add a test', detail: 'Belt and braces.' }
+          ],
+          answer: null
+        }
+      ]
+    })
+    const { engine, tickets, ticket, workspaces } = await setup([
+      { when: 'Stage: Plan', once: true, write: { '{outputs}/plan.md': plan(false), '{outputs}/spec.md': HINT_SPEC, '{outputs}/questions.json': cards }, reply: 'One question.' },
+      { when: 'This ticket needs no change', once: true, write: { '{outputs}/plan.md': nothing }, reply: 'Done.' }
+    ])
+    const closed: string[] = []
+    ;(engine.deps.integrations as { closedNoChange?: (ticket: Ticket, findings: string) => Promise<void> }).closedNoChange = async (_ticket, findings) => void closed.push(findings)
+
+    await engine.start(ticket.id)
+    await until(tickets, ticket.id, (item) => item.waitingFor === 'answers')
+    await expect(engine.closeNoChange(ticket.id, { questionId: 'q1', optionId: 'b' })).rejects.toThrow('"Add a test" doesn\'t close the ticket')
+    await engine.closeNoChange(ticket.id, { questionId: 'q1', optionId: 'a' })
+
+    const done = await until(tickets, ticket.id, (item) => item.stage === 'done')
+    expect(done).toMatchObject({ status: 'done', outcome: 'no-change', slot: null, currentRunId: null, affectedRepos: [], planApprovedAt: null })
+    expect(closed).toEqual(['**Closed in Eregion: no change needed**\n\nHints already shipped with WM-0.\n\n- hint.txt is on main and its test passes.'])
+    expect(workspaces.get(`ticket:${ticket.id}`)).toBeUndefined()
+    expect(tickets.logEntries(ticket.id).map((entry) => entry.message)).toContain('Closed: no change needed')
+  }, 30_000)
+
   it('marks running tickets as stuck after a restart', async () => {
     const { engine, tickets, ticket } = await setup([])
     tickets.update(ticket.id, { status: 'running', stage: 'build' })

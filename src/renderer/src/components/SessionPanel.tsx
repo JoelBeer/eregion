@@ -214,9 +214,15 @@ export interface SessionPanelProps {
   sendHint?: string
   /** Skills you've allowed, offered by the / button. */
   skills?: string[]
+  /** Shown at the end of the conversation, after the agent's last words: the planner's question cards. */
+  footer?: ReactNode
+  /** Puts this text in the message box and the cursor after it (Discuss this on a question card). The AT command has been deprecated. Please use schtasks.exe instead.
+
+The binding handle is invalid. makes each request new. */
+  prefill?: { text: string; at: number }
 }
 
-export function SessionPanel({ crew, view, stageLabel, path, placeholder, minHeight = 420, history, onSend, sendHint, skills }: SessionPanelProps): ReactElement {
+export function SessionPanel({ crew, view, stageLabel, path, placeholder, minHeight = 420, history, onSend, sendHint, skills, footer, prefill }: SessionPanelProps): ReactElement {
   const [draft, setDraft] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
@@ -241,6 +247,16 @@ export function SessionPanel({ crew, view, stageLabel, path, placeholder, minHei
 
   const [dictated, setDictated] = useState(false)
   const input = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    if (!prefill) return
+    setDraft(prefill.text)
+    const box = input.current
+    if (!box) return
+    box.focus()
+    box.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    requestAnimationFrame(() => box.setSelectionRange(prefill.text.length, prefill.text.length))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefill?.at])
   // Set when dictation adds words, so the message box grows to show them once they're in.
   const fitAfterDictation = useRef(false)
   const voice = useVoice()
@@ -330,9 +346,10 @@ export function SessionPanel({ crew, view, stageLabel, path, placeholder, minHei
           <SkimToggle />
         </span>
       </div>
-      <div ref={body} className="er-chat-body" style={{ minHeight, maxHeight: 640, overflowY: 'auto' }}>
+      <div ref={body} className="er-chat-body" style={{ minHeight, maxHeight: footer ? undefined : 640, overflowY: 'auto' }}>
         {events.length > 0 ? renderBlocks(blocks, liveCall) : placeholder}
         {running && !callRunning && <Working name={name} lastAt={lastAt} />}
+        {footer}
       </div>
       <DictationStatus dictation={dictation} finishHint={`Click the mic, or let go of ${HOLD_TO_TALK}, to finish`} />
       <div className="er-chat-foot">

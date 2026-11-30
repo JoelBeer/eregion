@@ -69,7 +69,7 @@ export function ticketCard(inputs: CardInputs): TicketCard {
   } else if (ticket.stage === 'done') {
     pill = { status: 'passed', label: 'Done' }
     mood = 'shipped'
-    bubble = 'Merged. Environment torn down.'
+    bubble = ticket.outcome === 'no-change' ? 'Closed in Plan. Nothing needed changing.' : 'Merged. Environment torn down.'
   } else if (ticket.stopReason) {
     pill = { status: ticket.stopReason === 'stuck' || ticket.stopReason === 'setup_failed' ? 'failed' : 'needsYou', label: STOP_LABELS[ticket.stopReason] }
     mood = 'stuck'
@@ -128,6 +128,7 @@ export function ticketCard(inputs: CardInputs): TicketCard {
   const answering = failedStage && failedLoops && stage && failedStage.onFailure?.returnTo === stage.id
   if (answering && !ticket.stopReason) tags.push(`Back from ${failedStage.name.toLowerCase()} · loop ${failedLoops.failures} of ${failedLoops.allowed}`)
   else if (stage && isGenericStage(stage) && stageAccess(stage) === 'changes' && ticket.loop > 1 && !ticket.stopReason) tags.push(`${stage.name} · pass ${ticket.loop}`)
+  if (ticket.stage === 'done' && ticket.outcome === 'no-change') tags.push('No change needed')
   if (ticket.stage === 'backlog' && ticket.linear.isNew) tags.push('New')
   if (ticket.stage === 'backlog' && hasPriority(ticket.linear) && ticket.linear.priority) tags.push(`${ticket.linear.priority} priority`)
   if (ticket.linear.reassigned && ticket.stage !== 'done') tags.push('Reassigned in Linear')
