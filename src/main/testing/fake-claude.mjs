@@ -34,7 +34,8 @@ function writeFile(path, content, index) {
   const target = path.replaceAll('{outputs}', outputs).replaceAll('{cwd}', process.cwd())
   out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: `t${index}`, name: 'Write', input: { file_path: target } }] } })
   mkdirSync(dirname(target), { recursive: true })
-  writeFileSync(target, content)
+  // Content starting "base64:" is written as bytes: a recording or a screenshot for a proof.
+  writeFileSync(target, content.startsWith('base64:') ? Buffer.from(content.slice(7), 'base64') : content)
   out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: `t${index}`, content: 'ok', is_error: false }] } })
 }
 
@@ -45,6 +46,8 @@ async function scripted(text) {
   if (rule.once) rule.used = true
   if (rule.delayMs) await sleep(rule.delayMs)
   Object.entries(rule.write ?? {}).forEach(([path, content], i) => writeFile(path, content, i))
+  // "holdMs" keeps the turn going after its files are written, to look at a run mid-work.
+  if (rule.holdMs) await sleep(rule.holdMs)
   if (rule.limit) return { limit: true }
   return (rule.reply ?? 'Done.').replaceAll('{resume}', resumed ?? 'new')
 }

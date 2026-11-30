@@ -2,8 +2,10 @@ import { usageLimitDetail, usageLimitMessage } from '@shared/agent'
 import type { Environment } from '@shared/environment'
 import { branchName, type Project, type Repo } from '@shared/model'
 import { noChangeBlockers, noChangeFindings, parseBuildNotes, parseFixes, parsePlan, parseReview, parseReviewerNotes, parseSpec, planApprovalBlockers, specApprovalBlockers, type ParsedBuildNotes, type ParsedPlan, type Review } from '@shared/outputs'
-import { isGenericStage, nextStage, readsVerdict, REVIEWER_NOTES, sendBackTarget, stageAccess, stageById, verdictFile, writesSpec, type StageConfig, type StageKind } from '@shared/pipeline'
-import { composePrompt, NO_CHANGE_MESSAGE, QUESTIONS_PROMPT, SPEC_PROMPTS } from '@shared/prompts'
+import { isGenericStage, nextStage, readsVerdict, REVIEWER_NOTES, sendBackTarget, stageAccess, stageById, verdictFile, writesChecks, writesSpec, type StageConfig, type StageKind } from '@shared/pipeline'
+import { PROGRESS_FILE } from '@shared/progress'
+import { CHECKS_FILE, checksApprovalBlockers, evidenceFiles, parseChecks, parseProof, PROOF_DIR, PROOF_FILE, proofIssues } from '@shared/proof'
+import { composePrompt, NO_CHANGE_MESSAGE, PROGRESS_EXAMPLES, progressPrompt, PROOF_PROMPTS, QUESTIONS_PROMPT, SPEC_PROMPTS } from '@shared/prompts'
 import { answersMessage, isOpen, parseQuestions, questionNumber, questionsFileProblems, withAnswers, type QuestionAnswer } from '@shared/questions'
 import type { CrewMember } from '@shared/runs'
 import { nextFreeSlot } from '@shared/slots'
@@ -232,7 +234,11 @@ export class PipelineEngine {
     }
     const spec = await this.readOutput(ticket, 'spec.md')
     all['outputs.spec'] = spec ?? ''
-    const additions = [stage.kind === 'plan' ? QUESTIONS_PROMPT : null, this.specPrompt(ticket, stage, spec !== null), await this.commitMessagePrompt(ticket, stage)].filter(Boolean)
+    const checks = await this.readOutput(ticket, CHECKS_FILE)
+    const proof = await this.readOutput(ticket, PROOF_FILE)
+    all['outputs.checks'] = checks ?? ''
+    all['outputs.proof'] = proof ?? ''
+    const additions = [this.progressPrompt(stage), stage.kind === 'plan' ? QUESTIONS_PROMPT : null, this.specPrompt(ticket, stage, spec !== null), this.proofPrompt(ticket, stage, checks !== null, proof !== null), await this.commitMessagePrompt(ticket, stage)].filter(Boolean)
     return render(composePrompt([stage.goal, ...additions].join('\n\n'), this.deps.settings.houseRules(project)), (name) => all[name] ?? '').text
   }
 
@@ -289,6 +295,26 @@ export class PipelineEngine {
    * the ticket has spec.md, stages that change files are held to it, Review audits it, PR tests from it, and the
    * rest get it for context.
    */
+  /** Plan and the stages that run from their fields keep a list of their steps (progress.json), which the ticket shows live. */
+  private progressPrompt(stage: StageConfig): string | null {
+    if (stage.kind === 'plan') return progressPrompt(PROGRESS_EXAMPLES.plan)
+    if (!isGenericStage(stage)) return null
+    if (stage.kind === 'prove') return progressPrompt(PROGRESS_EXAMPLES.prove)
+    return progressPrompt(stageAccess(stage) === 'changes' ? PROGRESS_EXAMPLES.changes : PROGRESS_EXAMPLES.readOnly)
+  }
+
+  /**
+   * Proof of work, added to each stage's own prompt: Plan writes the checks, the first Build pass records what the
+   * base branch does before it changes anything, and the stages after Prove are handed the proof.
+   */
+  private proofPrompt(ticket: Ticket, stage: StageConfig, hasChecks: boolean, hasProof: boolean): string | null {
+    if (stage.kind === 'plan') return writesChecks(this.stages(ticket)) ? PROOF_PROMPTS.plan : null
+    if (stage.kind === 'prove' || !isGenericStage(stage)) return null
+    if (stageAccess(stage) === 'changes') return hasChecks && ticket.loop === 1 ? PROOF_PROMPTS.build : null
+    if (!hasProof) return null
+    return stage.kind === 'review' ? PROOF_PROMPTS.review : PROOF_PROMPTS.context
+  }
+
   private specPrompt(ticket: Ticket, stage: StageConfig, hasSpec: boolean): string | null {
     if (stage.kind === 'plan') return writesSpec(this.stages(ticket)) ? SPEC_PROMPTS.plan : null
     if (!hasSpec) return null
@@ -301,7 +327,11 @@ export class PipelineEngine {
   /** Why the plan (and its spec, when the pipeline writes one) can't be approved yet. */
   async approvalBlockers(ticket: Ticket, plan: ParsedPlan): Promise<string[]> {
     const blockers = planApprovalBlockers(plan)
-    return writesSpec(this.stages(ticket)) ? [...blockers, ...specApprovalBlockers(await this.readOutput(ticket, 'spec.md'))] : blockers
+    const stages = this.stages(ticket)
+    const spec = writesSpec(stages) ? await this.readOutput(ticket, 'spec.md') : null
+    if (writesSpec(stages)) blockers.push(...specApprovalBlockers(spec))
+    if (writesChecks(stages)) blockers.push(...checksApprovalBlockers(await this.readOutput(ticket, CHECKS_FILE), spec === null ? null : parseSpec(spec).behaviours.map((behaviour) => behaviour.id)))
+    return blockers
   }
 
   /**
@@ -325,6 +355,8 @@ export class PipelineEngine {
     // A resumed run is the same conversation: it gets one message saying to carry on, not the stage prompt again.
     const resume = this.resuming.get(ticket.id)
     this.resuming.delete(ticket.id)
+    // A fresh run starts its own list of steps; a resumed one carries on with the list it had.
+    if (!resume) await this.removeOutput(ticket, PROGRESS_FILE)
     const { runId, done } = this.deps.agents.start({
       ticketId: ticket.id,
       stage: stage.id,
@@ -620,6 +652,7 @@ export class PipelineEngine {
       )
       await this.keepHistory(ticket, 'plan.md', `plan-approved-${ticket.loop}.md`)
       if (spec !== null) await this.keepHistory(ticket, 'spec.md', `spec-approved-${ticket.loop}.md`)
+      if (writesChecks(this.stages(ticket))) await this.keepHistory(ticket, CHECKS_FILE, `checks-approved-${ticket.loop}.md`)
       // What goes back to Linear is the project's choice (setup step 6).
       try {
         await this.deps.integrations?.planApproved?.(ticket, markdown, this.project(ticket))
@@ -746,6 +779,13 @@ export class PipelineEngine {
     const file = verdictFile(verdictStage)
     const text = file ? await this.readOutput(ticket, file) : null
     if (!text) return null
+    if (verdictStage.kind === 'prove') {
+      const checks = parseChecks((await this.readOutput(ticket, CHECKS_FILE)) ?? '').checks
+      const proof = parseProof(text, checks).proof
+      if (!proof || proof.verdict !== 'fail') return null
+      const issues = proofIssues(proof, checks)
+      return { text: `The proof failed: these checks didn't pass against the running app. Treat each as a high issue, and use its check id as the issueId in fixes.json.\n${issues.map((issue) => `- ${issue.text}`).join('\n')}\n\nproof.json:\n${text}`, issueIds: issues.map((issue) => issue.id) }
+    }
     try {
       const verdict = JSON.parse(text) as { verdict?: string; issues?: { id?: string }[] }
       if (verdict.verdict !== 'fail') return null
@@ -799,6 +839,11 @@ export class PipelineEngine {
       repos = this.repoLines(project, repoPaths, () => 'read-only')
     }
 
+    const proveChecks = stage.kind === 'prove' ? await this.readOutput(ticket, CHECKS_FILE) : null
+    if (stage.kind === 'prove' && proveChecks === null) {
+      this.stop(ticket, 'stuck', "There's no checks.md to prove. This ticket's plan was approved without checks: take it back to Plan so the planner writes them, or remove the Prove stage.")
+      return
+    }
     const answering = this.failedVerdict(ticket, stage)
     const previous = answering ? await this.verdictIssues(ticket, answering) : null
     const ownVerdict = verdictFile(stage)
@@ -818,12 +863,15 @@ export class PipelineEngine {
       if (recheck && ownVerdict) await this.keepHistory(ticket, ownVerdict, historyName(ownVerdict, `before-${ticket.loop}`))
       for (const output of stage.outputs) await this.removeOutput(ticket, output)
       if (previous) await this.removeOutput(ticket, 'fixes.json')
+      if (stage.kind === 'prove') await this.clearProof(ticket)
     }
 
     await this.startRun(ticket, stage, { cwd, prompt, profile: access === 'changes' ? 'build' : 'review', crew, note, repoPaths }, async (current, runId) => {
       const problems: { file: string; problems: string[] }[] = []
       let notes: ParsedBuildNotes | null = null
       let verdict: Review | null = null
+      // A Prove stage's verdict: whether every check passed.
+      let proved: boolean | null = null
       for (const output of stage.outputs) {
         const text = await this.readOutput(current, output)
         if (text === null) {
@@ -831,6 +879,12 @@ export class PipelineEngine {
         } else if (output === 'build-notes.md') {
           notes = parseBuildNotes(text)
           if (notes.problems.length > 0) problems.push({ file: output, problems: notes.problems })
+        } else if (output === ownVerdict && stage.kind === 'prove') {
+          const parsed = parseProof(text, parseChecks(proveChecks ?? '').checks)
+          const missing = parsed.proof ? await this.missingEvidence(current, evidenceFiles(parsed.proof)) : []
+          if (!parsed.proof) problems.push({ file: output, problems: parsed.problems })
+          else if (missing.length > 0) problems.push({ file: output, problems: missing.map((path) => `${path} is named as evidence but the file isn't there`) })
+          else proved = parsed.proof.verdict === 'pass'
         } else if (output === ownVerdict) {
           // Review audits every behaviour in the ticket's spec, when it has one.
           const spec = stage.kind === 'review' ? await this.readOutput(current, 'spec.md') : null
@@ -887,7 +941,7 @@ export class PipelineEngine {
           return
         }
       }
-      if (readsVerdict(stage) && (verdict as Review | null)?.verdict !== 'pass') {
+      if (readsVerdict(stage) && (stage.kind === 'prove' ? proved !== true : (verdict as Review | null)?.verdict !== 'pass')) {
         await this.failed(ended, stage, `${stage.name} failed`)
         return
       }
@@ -899,6 +953,25 @@ export class PipelineEngine {
       }
       await this.advance(this.deps.tickets.get(ended.id))
     })
+  }
+
+  /** Empties the proof folder for a fresh Prove pass, keeping what the builder recorded of the base branch (*-before.json). */
+  private async clearProof(ticket: Ticket): Promise<void> {
+    const runner = this.runner(this.project(ticket))
+    const dir = runner.join(await this.outputsDir(ticket), PROOF_DIR)
+    await runner.exec(['sh', '-c', 'mkdir -p "$1" && find "$1" -type f ! -name "*-before.json" -delete', 'sh', dir])
+  }
+
+  /** The evidence files a proof names that aren't on disk. */
+  private async missingEvidence(ticket: Ticket, paths: string[]): Promise<string[]> {
+    const runner = this.runner(this.project(ticket))
+    const dir = await this.outputsDir(ticket)
+    const missing: string[] = []
+    for (const path of paths) {
+      const found = await runner.exec(['test', '-s', runner.join(dir, path)])
+      if (found.code !== 0) missing.push(path)
+    }
+    return missing
   }
 
   /** A read-only stage changed files: throw the changes away and say so. */

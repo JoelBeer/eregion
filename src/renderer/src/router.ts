@@ -13,7 +13,7 @@ export const SETUP_STEP_LABELS: Record<SetupStep, string> = {
   test: 'Test run'
 }
 
-export const TICKET_TABS = ['conversation', 'outputs', 'diff', 'log'] as const
+export const TICKET_TABS = ['conversation', 'proof', 'outputs', 'diff', 'log'] as const
 export type TicketTab = (typeof TICKET_TABS)[number]
 
 export type Route =

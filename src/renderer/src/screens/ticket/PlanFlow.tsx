@@ -12,7 +12,7 @@ import { useAction } from '../../hooks'
 import { SkimToggle } from '../../skim'
 import { questionAnchor, QuestionCards } from './QuestionCards'
 
-type StepId = 'questions' | 'plan' | 'spec' | 'accept'
+type StepId = 'questions' | 'plan' | 'spec' | 'checks' | 'accept'
 
 /**
  * Says what needs changing in the section you're reading, typed or dictated. It goes to the planner as a message
@@ -133,6 +133,7 @@ export function PlanFlow({
   builder,
   nextStage,
   wantsSpec,
+  wantsChecks,
   conversation,
   viewingLatest,
   onChange
@@ -144,6 +145,8 @@ export function PlanFlow({
   nextStage: StageConfig | null
   /** The pipeline's Plan stage writes spec.md too. */
   wantsSpec: boolean
+  /** The pipeline proves its work, so Plan writes checks.md too. */
+  wantsChecks: boolean
   /** The plan conversation, shown on the questions step, with the question cards at its end. */
   conversation: (extras: { footer?: ReactNode; prefill?: { text: string; at: number } }) => ReactNode
   /** The conversation on screen is the latest run's, so the cards belong at its end. */
@@ -162,6 +165,9 @@ export function PlanFlow({
   // Every repo marked "none": nothing to build, so there's no behaviour to specify and the last step closes the ticket.
   const noChange = plan?.parsed.noChange ?? false
   const hasSpecStep = !noChange && (wantsSpec || spec !== null)
+  const checks = outputs?.checks ?? null
+  // Nothing to build means nothing to prove.
+  const hasChecksStep = !noChange && (wantsChecks || checks !== null)
   const plannerName = planner?.name ?? 'the planner'
   const cards = outputs?.questions ?? null
   const planQuestions = plan?.parsed.questions ?? []
@@ -175,6 +181,7 @@ export function PlanFlow({
   const fallback: StepId = !plan || open > 0 ? 'questions' : 'plan'
   let current: StepId = running || !plan ? 'questions' : (chosen ?? fallback)
   if (current === 'spec' && (!spec || !hasSpecStep)) current = hasSpecStep ? 'plan' : 'accept'
+  if (current === 'checks' && (!checks || !hasChecksStep)) current = hasChecksStep ? 'plan' : 'accept'
 
   const canRead = Boolean(plan) && !running
   const acceptLabel = noChange ? 'Close, no change needed' : `Accept${nextStage ? ` and start ${nextStage.name}` : ''}`
@@ -182,12 +189,15 @@ export function PlanFlow({
     { id: 'questions', label: open > 0 ? `Answer questions · ${open} open` : 'Answer questions', enabled: true },
     { id: 'plan', label: 'Review the plan', enabled: canRead, why: running ? `${plannerName} is still working` : "plan.md isn't written yet" },
     ...(hasSpecStep ? [{ id: 'spec' as const, label: 'Review the spec', enabled: canRead && spec !== null, why: running ? `${plannerName} is still working` : "spec.md isn't written yet" }] : []),
+    ...(hasChecksStep ? [{ id: 'checks' as const, label: 'Review the checks', enabled: canRead && checks !== null, why: running ? `${plannerName} is still working` : "checks.md isn't written yet" }] : []),
     { id: 'accept', label: acceptLabel, enabled: canRead, why: running ? `${plannerName} is still working` : "plan.md isn't written yet" }
   ]
   const position = steps.findIndex((step) => step.id === current)
   const planSections = plan ? docSections(plan.markdown) : []
   const specSections = spec ? docSections(spec.markdown) : []
-  const afterPlan: StepId = hasSpecStep && spec ? 'spec' : 'accept'
+  const checkSections = checks ? docSections(checks.markdown) : []
+  const afterSpec: StepId = hasChecksStep && checks ? 'checks' : 'accept'
+  const afterPlan: StepId = hasSpecStep && spec ? 'spec' : afterSpec
   const waiting = ticket.status === 'needs_you' && (ticket.waitingFor === 'approval' || ticket.waitingFor === 'answers')
   const changing = plan?.parsed.repos.filter((repo) => repo.changes).map((repo) => repo.name) ?? []
   const nextLabel = `Next: ${noChange ? 'close, no change needed' : acceptLabel.toLowerCase()}`
@@ -273,13 +283,25 @@ export function PlanFlow({
           sections={planSections}
           planner={plannerName}
           back={{ label: 'Questions', go: () => setChosen('questions') }}
-          next={{ label: afterPlan === 'spec' ? 'Next: review the spec' : nextLabel, go: () => setChosen(afterPlan) }}
+          next={{ label: afterPlan === 'spec' ? 'Next: review the spec' : afterPlan === 'checks' ? 'Next: review the checks' : nextLabel, go: () => setChosen(afterPlan) }}
           onChange={change}
         />
       )}
 
       {current === 'spec' && (
-        <DocReview key="spec" file="spec.md" sections={specSections} planner={plannerName} back={{ label: 'The plan', go: () => setChosen('plan') }} next={{ label: nextLabel, go: () => setChosen('accept') }} onChange={change} />
+        <DocReview key="spec" file="spec.md" sections={specSections} planner={plannerName} back={{ label: 'The plan', go: () => setChosen('plan') }} next={{ label: afterSpec === 'checks' ? 'Next: review the checks' : nextLabel, go: () => setChosen(afterSpec) }} onChange={change} />
+      )}
+
+      {current === 'checks' && (
+        <DocReview
+          key="checks"
+          file="checks.md"
+          sections={checkSections}
+          planner={plannerName}
+          back={{ label: hasSpecStep && spec ? 'The spec' : 'The plan', go: () => setChosen(hasSpecStep && spec ? 'spec' : 'plan') }}
+          next={{ label: nextLabel, go: () => setChosen('accept') }}
+          onChange={change}
+        />
       )}
 
       {current === 'accept' && plan && noChange && (
@@ -327,7 +349,7 @@ export function PlanFlow({
 
       {current === 'accept' && plan && !noChange && (
         <section className="panel" aria-label="Accept" style={{ border: '2px solid var(--primary-600)', gap: 14 }}>
-          <h2 style={{ fontSize: 17 }}>Accept the plan{spec ? ' and spec' : ''}</h2>
+          <h2 style={{ fontSize: 17 }}>Accept the plan{spec && checks ? ', spec and checks' : spec ? ' and spec' : checks ? ' and checks' : ''}</h2>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 14 }}>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
               <span className="mono" style={{ fontWeight: 500 }}>
@@ -354,6 +376,19 @@ export function PlanFlow({
                   {spec.parsed.behaviours.length} {spec.parsed.behaviours.length === 1 ? 'behaviour' : 'behaviours'} Review checks one by one
                 </span>
                 <button type="button" className="er-btn er-btn-sm er-btn-ghost" onClick={() => setChosen('spec')}>
+                  Review again
+                </button>
+              </div>
+            )}
+            {checks && (
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                <span className="mono" style={{ fontWeight: 500 }}>
+                  checks.md
+                </span>
+                <span>
+                  {checks.parsed.checks.filter((check) => check.kind === 'api').length} API and {checks.parsed.checks.filter((check) => check.kind === 'ui').length} UI {checks.parsed.checks.length === 1 ? 'check' : 'checks'} Prove runs after Build
+                </span>
+                <button type="button" className="er-btn er-btn-sm er-btn-ghost" onClick={() => setChosen('checks')}>
                   Review again
                 </button>
               </div>

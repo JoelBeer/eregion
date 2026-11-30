@@ -4,6 +4,7 @@ import type { Environment } from './environment'
 import type { CrewMember, RunView } from './runs'
 import type { StageConfig } from './pipeline'
 import type { PipelineVersionSummary } from './pipelineDiff'
+import type { EvidenceFile } from './proof'
 import type { DiffFileContents, RepoDiff, TicketDetail, TicketOutputs } from './ticketDetail'
 import type { NavLocation, NavSettings, NavStatus, NavSymbol, NavTextMatch, NavWorkspaceSymbol } from './nav'
 import type { InboxProject } from './inbox'
@@ -223,6 +224,8 @@ export interface EregionApi {
    * with nothing built. `pick` is the option chosen on a question card that ends the ticket this way.
    */
   closeNoChange(ticketId: number, pick?: { questionId: string; optionId: string }): Promise<void>
+  /** One piece of a ticket's proof (a saved response, a video or a screenshot), by its path under the outputs folder. */
+  getProofFile(ticketId: number, path: string): Promise<EvidenceFile>
   approveReview(ticketId: number): Promise<void>
   approveStage(ticketId: number): Promise<void>
   sendBack(ticketId: number, note: string): Promise<void>
@@ -458,6 +461,7 @@ export const API_METHODS = [
   'approvePlan',
   'answerQuestions',
   'closeNoChange',
+  'getProofFile',
   'approveReview',
   'approveStage',
   'sendBack',

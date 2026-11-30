@@ -99,7 +99,7 @@ afterEach(() => {
 describe.skipIf(process.platform === 'win32')('PipelineEngine', () => {
   it('takes a ticket from Plan through a failed review, a second Build, and a passing review', async () => {
     const { engine, tickets, runs, ticket, repo, notices } = await setup([
-      { when: 'Stage: Plan', once: true, write: { '{outputs}/plan.md': plan(false), '{outputs}/spec.md': HINT_SPEC }, reply: 'One question before I finish: show the first letter?' },
+      { when: 'Stage: Plan', once: true, write: { '{outputs}/plan.md': plan(false), '{outputs}/spec.md': HINT_SPEC, '{outputs}/progress.json': '{"steps":[{"title":"Draft the plan","status":"done"}]}' }, reply: 'One question before I finish: show the first letter?' },
       { when: 'Yes, the first letter', once: true, write: { '{outputs}/plan.md': plan(true), '{outputs}/spec.md': HINT_SPEC }, reply: 'The plan is ready for approval.' },
       { when: 'Stage: Build, pass 1', once: true, write: { '{cwd}/app/hint.txt': 'h', '{outputs}/build-notes.md': notes(1) }, reply: 'Added the hint.' },
       { when: 'Stage: Review, loop 1', once: true, write: { '{outputs}/review.json': failedReview }, reply: 'Fail: missing test.' },
@@ -116,9 +116,12 @@ describe.skipIf(process.platform === 'win32')('PipelineEngine', () => {
     const planRun = current.currentRunId as number
     expect(() => (engine as unknown as { deps: { agents: AgentManager } }).deps.agents.send(planRun, 'Yes, the first letter', 'now')).not.toThrow()
     current = await until(tickets, ticket.id, (item) => item.waitingFor === 'approval')
+    // The planner's list of steps is kept while Plan carries on, and each later stage starts its own.
+    expect(await engine.readOutput(current, 'progress.json')).toContain('Draft the plan')
     await engine.approvePlan(ticket.id)
 
     current = await until(tickets, ticket.id, (item) => item.stage === 'review' && item.waitingFor === 'manual-review', 30_000)
+    expect(await engine.readOutput(current, 'progress.json')).toBeNull()
     expect(current).toMatchObject({ status: 'needs_you', loop: 2, loops: { review: { failures: 1, extra: 0 } }, returnedFrom: null, affectedRepos: ['app'], slot: 1 })
     expect(current.planApprovedAt).not.toBeNull()
 

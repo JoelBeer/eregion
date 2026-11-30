@@ -1,6 +1,8 @@
 import type { Environment } from './environment'
 import type { Fix, ParsedBuildNotes, ParsedPlan, ParsedSpec, Review } from './outputs'
 import type { StageConfig } from './pipeline'
+import type { Progress } from './progress'
+import type { ParsedChecks, Proof } from './proof'
 import type { QuestionCard } from './questions'
 import type { RunSummary } from './runs'
 import type { TicketCard } from './tickets'
@@ -18,6 +20,12 @@ export interface TicketOutputs {
   plan: { markdown: string; parsed: ParsedPlan; blockers: string[]; /** What stops it closing as no change needed. */ noChangeBlockers: string[] } | null
   /** The planner's questions as cards, from questions.json. Null when there's no file, or it can't be used: the questions then show as plain text. */
   questions: QuestionCard[] | null
+  /** The current stage's steps, as its agent keeps them in progress.json. Null when it keeps none. */
+  progress: Progress | null
+  /** checks.md, when Plan writes one: the checks a Prove stage runs. */
+  checks: { markdown: string; parsed: ParsedChecks } | null
+  /** proof.json, from the Prove stage. `proof` is null while the file has problems. */
+  proof: { text: string; proof: Proof | null; problems: string[] } | null
   /** spec.md, when the ticket has one. */
   spec: { markdown: string; parsed: ParsedSpec } | null
   buildNotes: { markdown: string; parsed: ParsedBuildNotes } | null

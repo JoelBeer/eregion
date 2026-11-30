@@ -255,6 +255,56 @@ What's wrong or missing today, from the user's side, in a few sentences.
     }
   ]
 }`,
+  checks: `# {{ticket.key}} · Checks
+
+## C1 · <what this check proves, in one line>
+- Kind: api
+- Covers: S1
+- Do: <the steps, in plain words: "GET /api/orders">
+- Expect: <what must be true for the check to pass>
+- Before: <optional: what the base branch does today, when a before and after comparison makes sense>
+
+## C2 · <what this check proves>
+- Kind: ui
+- Covers: S2
+- Do: <the steps: "open /orders">
+- Expect: <what the page must show>
+
+## Not checked
+- S3: <why no check covers it>`,
+  proof: `{
+  "pass": {{loop}},
+  "verdict": "fail",
+  "checks": [
+    {
+      "id": "C1",
+      "kind": "api",
+      "result": "pass",
+      "command": "curl -s -H 'Authorization: Bearer <token>' http://localhost:8101/api/orders",
+      "status": 200,
+      "timeMs": 84,
+      "after": "proof/c1-after.json",
+      "before": "proof/c1-before.json",
+      "note": "All 6 orders have a status."
+    },
+    {
+      "id": "C2",
+      "kind": "ui",
+      "result": "fail",
+      "video": "proof/c2.webm",
+      "screenshot": "proof/c2.png",
+      "note": "Refunded orders show no badge."
+    }
+  ]
+}`,
+  progress: `{
+  "steps": [
+    { "title": "<a step that's finished>", "status": "done" },
+    { "title": "<the step you're on now>", "status": "in_progress" },
+    { "title": "<a step still to do>", "status": "pending" }
+  ],
+  "summary": "<one or two sentences on where things stand; what was done, once you finish>"
+}`,
   spec_audit: `"spec": [
     { "id": "S1", "status": "met", "evidence": "GET /api/invoices/12/download as another team returns 403 (ran it against the app); InvoiceDownloadTest covers it." },
     { "id": "S2", "status": "not-met", "evidence": "The CSV export still uses the old column order. Raised as r1-2." }
@@ -404,6 +454,86 @@ questions.json format:
 When nothing needs changing. If you find the ticket needs no work (it's already fixed, it's a duplicate of finished work, or it asks for what already exists), say so rather than inventing work:
 - If {{user.name}} should decide, ask it as a question and add "outcome": "no-change" to the option that means "close this with no change".
 - If it's clear, or once {{user.name}} picks that option, write plan.md with every repo marked "none", nothing under Steps, every question ticked, and what you checked and why nothing is needed under Decided while planning. Eregion then offers to close the ticket with your findings instead of starting a build.`
+
+/**
+ * Proof of work. `plan` is added to the Plan stage when the pipeline has a Prove stage: the planner also writes
+ * checks.md. `build` asks the builder to record what the base branch does before it changes anything. `review` and
+ * `context` hand later stages the proof. Prove's own prompt is PROVE_PROMPT.
+ */
+export const PROOF_PROMPTS = {
+  plan: `The checks. Once the plan is agreed, also write {{outputs.dir}}/checks.md: the checks that will prove this ticket works, run against the real app after it's built. {{user.name}} reviews them with the plan, so they're agreed before anything is built.
+- Each check says what to do and what to expect, in plain words. Say what to prove, not how: name the route or the page and the result. The exact commands are worked out once the code exists.
+- "Kind: api" is a request and its response. "Kind: ui" is a recording of the page. Where a change shows in both, write one of each.
+- Covers lists the spec behaviours (S1, S2…) the check proves. Every behaviour needs a check, or a line under "## Not checked" saying why not. Leave Covers out when there's no spec.
+- Add a Before line when the base branch gives a different answer today, so the two can be compared.
+- Keep them few and worth watching: two to five checks for most tickets. Put checks that change data after the ones that only read.
+Eregion only enables approval once checks.md is valid too.
+
+checks.md format. Keep the headings and the line names exactly as shown:
+{{format.checks}}`,
+  build: `The checks this ticket will be proved with, after you finish:
+{{outputs.checks}}
+
+Before you change any file: for each api check with a Before line, run its request against the running app as it is now (still the base branch) and save the formatted response to {{outputs.dir}}/proof/<id in lower case>-before.json, such as proof/c1-before.json. If the route doesn't exist yet, save whatever comes back. Record nothing else there. Then build so that every check will pass.`,
+  review: `The proof. The Prove stage ran the ticket's checks against the running app. Its results, with the evidence in {{outputs.dir}}/proof:
+{{outputs.proof}}
+
+Read the evidence before you run anything yourself. In the spec audit, cite the check that proves each behaviour ("C1: 200, every order has a status"). A check marked skipped proves nothing: check that behaviour yourself.`,
+  context: `The proof, from the Prove stage (evidence in {{outputs.dir}}/proof):
+{{outputs.proof}}`
+} as const
+
+export const PROVE_PROMPT = `Stage: Prove, pass {{loop}}. You work on your own. You didn't build this: your job is to prove whether it works, with evidence someone can look at.
+
+Run every check in checks.md against the ticket's running app, save the evidence, and write {{outputs.dir}}/proof.json. Don't change any file in the repos, and don't fix anything: a check that fails is a finding.
+
+The ticket's environment:
+{{env.summary}}
+
+The checks:
+{{outputs.checks}}
+
+The plan, for context:
+{{outputs.plan}}
+{{#if outputs.build_notes}}
+
+What the builder says it did:
+{{outputs.build_notes}}
+{{/if}}
+
+How to prove:
+- Turn each check's Do into real commands against the app above, in the order the checks are written. If the environment lists a test user (variables such as proof_user and proof_password), log in as that user and never as anyone else; never invent credentials.
+- Save every evidence file in {{outputs.dir}}/proof, named by the check's id in lower case.
+- An api check: run the request with curl. Save the response body, formatted as JSON when it is JSON, to proof/c1-after.json. Record the exact command with any token, cookie or password replaced by a placeholder like <token>, the status code, and how long it took in milliseconds. If proof/c1-before.json exists (the builder saved what the base branch returned), name it as "before"; don't make one up.
+- A ui check: drive the app in a real browser with Playwright and record it. Write a small script that opens the page in Chromium with video recording on at 1280x720, does the steps slowly enough to follow, waits for the result to be on screen, takes a screenshot of the end state, then closes the page so the video is saved. Save proof/c2.webm and proof/c2.png.
+- Playwright: use the repo's own if it has it. Otherwise Eregion's copy is in ~/.eregion/tools/playwright: put your script in that folder's scripts/ directory so "import { chromium } from 'playwright'" resolves, and run it with node. If neither has Playwright with a Chromium browser, don't install anything: mark each ui check "skipped" and say what's missing in its note.
+- Decide each check against its Expect line, strictly. "pass" only when you saw it with your own eyes in the response or on the page. A check you couldn't run is "fail" with the reason, unless the tooling is missing ("skipped").
+- Write one line per check in "note": what you found, with the number or the words that show it.
+
+proof.json format, with one entry for every check. The verdict is "fail" if any check failed, and "pass" otherwise:
+{{format.proof}}
+Then end with one message: how many checks passed, and what failed.`
+
+/**
+ * Added to every stage an agent works through, so custom prompts get it too: the agent's own list of steps
+ * (progress.json), which the ticket shows live. `examples` says what a step looks like in that stage.
+ */
+export const progressPrompt = (examples: string): string => `Show your steps. {{user.name}} follows your work on a list of steps, so keep one in {{outputs.dir}}/progress.json:
+- Before anything else, write the steps you expect to take, in order: three to eight, each a short line a person would recognise. ${examples}
+- Exactly one step is "in_progress" while you work. Each time you finish a step, update the file: mark it "done" and the next one "in_progress".
+- If the work changes, change the list: add, drop or reword steps rather than leaving it wrong.
+- Before you finish, mark what you did as "done", leave anything you couldn't do as "pending", and set "summary" to one or two sentences on what was done.
+This list is only for watching. It doesn't replace the files this stage must write.
+
+progress.json format:
+{{format.progress}}`
+
+export const PROGRESS_EXAMPLES = {
+  plan: 'For planning: "Read the ticket and the code it touches", "Draft the plan", "Ask my questions", "Write the spec".',
+  changes: 'For building: one step for each step or slice of the plan, in the plan\'s order, such as "Slice A: the Hint button", then the checks you\'ll run, such as "Run the tests and linters" and "Write the build notes".',
+  readOnly: 'For checking work: one step for each thing you\'ll check, such as "Audit the spec", "Read the diff", "Run the tests", then "Write the verdict".',
+  prove: 'For proving: one step for each check, by its id and title, such as "C1: orders list returns a status", then "Write proof.json".'
+} as const
 
 /** What the planner is told when you close a ticket as no change needed before plan.md says so. */
 export const NO_CHANGE_MESSAGE = `This ticket needs no change, and I'm closing it. Finish plan.md now: mark every repo "none", leave nothing under Steps, tick every open question, and put what you checked and why nothing is needed under Decided while planning. Don't ask anything else.`

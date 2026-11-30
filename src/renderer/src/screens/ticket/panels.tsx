@@ -9,6 +9,7 @@ import { ServiceRows, StepRows } from '../../components/EnvironmentView'
 import { StatusPill } from '../../components/ui'
 import { useAction, useQuery } from '../../hooks'
 import { href } from '../../router'
+import { ProofCards, proofSummary } from './Proof'
 
 const SEVERITY_STYLE: Record<string, { background: string; color: string; label: string }> = {
   high: { background: 'var(--red-100, #FDECEC)', color: 'var(--red-700, #B42318)', label: 'HIGH' },
@@ -114,6 +115,12 @@ export function ReviewDecision({
       <section aria-label="Check it yourself" className="panel" style={{ flex: '3 1 480px', minWidth: 0 }}>
         <h2 style={{ fontSize: 17 }}>Check it yourself</h2>
         <OpenInEditor ticketId={ticket.id} repos={ticket.affectedRepos} changes />
+        {outputs?.proof?.proof && (
+          <>
+            <span className="label">Proof · {proofSummary(outputs.proof.proof)}</span>
+            <ProofCards ticketId={ticket.id} checks={outputs.checks?.parsed ?? null} proof={outputs.proof.proof} compact />
+          </>
+        )}
         <span className="label">Done when, from the plan</span>
         {doneWhen.map((item, index) => (
           <label key={index} style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 14 }}>

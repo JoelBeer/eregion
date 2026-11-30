@@ -3,6 +3,8 @@ import type { EregionApi } from '@shared/api'
 import { ticketCard } from '@shared/cards'
 import { noChangeBlockers, parseBuildNotes, parseFixes, parsePlan, parseReview, parseSpec } from '@shared/outputs'
 import { REVIEWER_NOTES } from '@shared/pipeline'
+import { parseProgress, PROGRESS_FILE } from '@shared/progress'
+import { CHECKS_FILE, EVIDENCE_MIME, evidenceKind, formatJson, isEvidencePath, parseChecks, parseProof, PROOF_FILE, type EvidenceFile } from '@shared/proof'
 import { parseQuestions, questionsFileProblems } from '@shared/questions'
 import { QUESTIONS_FILE } from './pipeline/engine'
 import { reviewerNoteTags, ticketSubject } from '@shared/diffReview'
@@ -32,6 +34,7 @@ export type TicketsApi = Pick<
   | 'approvePlan'
   | 'answerQuestions'
   | 'closeNoChange'
+  | 'getProofFile'
   | 'approveReview'
   | 'approveStage'
   | 'sendBack'
@@ -59,6 +62,10 @@ export type TicketsApi = Pick<
   | 'restorePipelineVersion'
   | 'restorePipelineStage'
 >
+
+/** The largest video or screenshot the Proof tab shows in place, and the longest response. */
+const PROOF_MEDIA_LIMIT = 40 * 1024 * 1024
+const PROOF_TEXT_LIMIT = 2 * 1024 * 1024
 
 export interface TicketsApiDeps {
   db: Db
@@ -146,7 +153,7 @@ export function createTicketsApi(deps: TicketsApiDeps): TicketsApi {
     const repoNames = project.repos.map((repo) => repo.name)
     const dir = await engine.outputsDir(ticket)
     const read = (name: string): Promise<string | null> => engine.readOutput(ticket, name)
-    const [planText, specText, notesText, reviewText, fixesText, reviewerNotes, buildLog, questionsText] = await Promise.all([
+    const [planText, specText, notesText, reviewText, fixesText, reviewerNotes, buildLog, questionsText, progressText, checksText, proofText] = await Promise.all([
       read('plan.md'),
       read('spec.md'),
       read('build-notes.md'),
@@ -154,7 +161,10 @@ export function createTicketsApi(deps: TicketsApiDeps): TicketsApi {
       read('fixes.json'),
       read(REVIEWER_NOTES),
       read('build-log.md'),
-      read(QUESTIONS_FILE)
+      read(QUESTIONS_FILE),
+      read(PROGRESS_FILE),
+      read(CHECKS_FILE),
+      read(PROOF_FILE)
     ])
     const plan = planText === null ? null : parsePlan(planText, repoNames)
     const spec = specText === null ? null : parseSpec(specText)
@@ -188,6 +198,9 @@ export function createTicketsApi(deps: TicketsApiDeps): TicketsApi {
       buildLog,
       dir,
       plan: plan && planText !== null ? { markdown: planText, parsed: plan, blockers: await engine.approvalBlockers(ticket, plan), noChangeBlockers: noChangeBlockers(plan) } : null,
+      progress: parseProgress(progressText),
+      checks: checksText === null ? null : { markdown: checksText, parsed: parseChecks(checksText, spec ? spec.behaviours.map((behaviour) => behaviour.id) : null) },
+      proof: proofText === null ? null : { text: proofText, ...parseProof(proofText, checksText === null ? [] : parseChecks(checksText).checks) },
       // Cards only from a file that's valid for this plan; otherwise the questions show as plain text.
       questions: questionsText !== null && plan && questionsFileProblems(questionsText, plan.questions).length === 0 ? parseQuestions(questionsText).questions : null,
       spec: spec && specText !== null ? { markdown: specText, parsed: spec } : null,
@@ -256,6 +269,28 @@ export function createTicketsApi(deps: TicketsApiDeps): TicketsApi {
     approvePlan: (ticketId) => engine.approvePlan(ticketId),
     answerQuestions: (ticketId, answers) => engine.answerQuestions(ticketId, answers),
     closeNoChange: (ticketId, pick) => engine.closeNoChange(ticketId, pick),
+    getProofFile: async (ticketId, path): Promise<EvidenceFile> => {
+      const ticket = tickets.get(ticketId)
+      const clean = path.replace(/\\/g, '/')
+      if (!isEvidencePath(clean)) throw new Error(`${path} isn't a proof file`)
+      const runner = engine.runner(projects.get(ticket.projectId))
+      const file = runner.join(await engine.outputsDir(ticket), clean)
+      const size = await runner.exec(['sh', '-c', 'wc -c < "$1"', 'sh', file])
+      if (size.code !== 0) return { path: clean, text: null, dataUrl: null, problem: "The file isn't there any more" }
+      const bytes = Number(size.stdout.trim())
+      const kind = evidenceKind(clean)
+      if (kind === 'video' || kind === 'image') {
+        if (bytes > PROOF_MEDIA_LIMIT) return { path: clean, text: null, dataUrl: null, problem: `It's ${Math.round(bytes / 1024 / 1024)} MB, too big to show here. It's in ${file}` }
+        const encoded = await runner.exec(['base64', '-w', '0', file])
+        if (encoded.code !== 0) return { path: clean, text: null, dataUrl: null, problem: "The file couldn't be read" }
+        const mime = EVIDENCE_MIME[clean.split('.').at(-1)?.toLowerCase() ?? ''] ?? 'application/octet-stream'
+        return { path: clean, text: null, dataUrl: `data:${mime};base64,${encoded.stdout.trim()}`, problem: null }
+      }
+      if (kind === 'other') return { path: clean, text: null, dataUrl: null, problem: `This kind of file isn't shown here. It's in ${file}` }
+      if (bytes > PROOF_TEXT_LIMIT) return { path: clean, text: null, dataUrl: null, problem: `It's ${Math.round(bytes / 1024)} KB, too long to show here. It's in ${file}` }
+      const text = (await runner.readFile(file)) ?? ''
+      return { path: clean, text: kind === 'json' ? formatJson(text) : text, dataUrl: null, problem: null }
+    },
     approveReview: (ticketId) => background(deps, ticketId, () => engine.approveReview(ticketId)),
     approveStage: (ticketId) => background(deps, ticketId, () => engine.approveStage(ticketId)),
     sendBack: (ticketId, note) => background(deps, ticketId, () => engine.sendBack(ticketId, note)),

@@ -7,7 +7,9 @@ import {
   moveStage,
   readsVerdict,
   stageAccess,
+  hasProveStage,
   stageFromTemplate,
+  writesChecks,
   templateStage,
   validatePipeline,
   verdictFile,
@@ -29,6 +31,7 @@ import { SetupFooter, type StepProps } from './ProjectSetup'
 const KIND_LABELS: Record<StageConfig['kind'], string> = {
   plan: 'Plan',
   build: 'Build',
+  prove: 'Prove',
   review: 'Review',
   'intelligent-review': 'Intelligent review',
   pr: 'Pull requests',
@@ -51,6 +54,7 @@ const DONE_LABELS: Record<DoneWhen, string> = {
 const STAGE_COLOURS: Record<StageConfig['kind'], string> = {
   plan: '#FFB27A',
   build: '#5FC4B8',
+  prove: '#F4A6C0',
   review: '#9DB4F2',
   'intelligent-review': '#B3D98C',
   pr: '#F2D06B',
@@ -216,6 +220,15 @@ function StageEditor({ stage, stages, crew, onChange, onMove, onRemove }: { stag
           <>
             <span className="muted">Spec</span>
             <Switch label="Also write spec.md: what must be true when the ticket is done. Build is held to it and Review checks it item by item." checked={stage.spec !== false} onChange={(spec) => onChange({ ...stage, spec })} />
+            <span className="muted">Checks</span>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <Switch label="Also write checks.md: the API and UI checks that prove the ticket works. You review them with the plan, and a Prove stage runs them." checked={writesChecks(stages)} onChange={(checks) => onChange({ ...stage, checks })} />
+              {writesChecks(stages) && !hasProveStage(stages) && (
+                <span className="muted" style={{ fontSize: 13 }}>
+                  Nothing runs the checks yet: add a Prove stage after Build, from + in the strip above.
+                </span>
+              )}
+            </div>
           </>
         )}
 
@@ -375,6 +388,15 @@ function AddStageMenu({ stages, onPick, onCancel }: { stages: StageConfig[]; onP
       </button>
       <button type="button" className="er-btn er-btn-sm" onClick={() => onPick('review')}>
         Review
+      </button>
+      <button
+        type="button"
+        className="er-btn er-btn-sm"
+        disabled={hasProveStage(stages)}
+        title={hasProveStage(stages) ? 'There can only be one Prove stage' : "Runs the plan's checks against the ticket's running app and saves the evidence: API responses, and a video of each UI check. Put it after Build."}
+        onClick={() => onPick('prove')}
+      >
+        Prove
       </button>
       <button
         type="button"

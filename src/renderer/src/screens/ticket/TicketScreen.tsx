@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactElement, type ReactNode } from '
 import { noCostLabel } from '@shared/connectors'
 import { ticketSubject } from '@shared/diffReview'
 import { SOURCE_NAMES } from '@shared/sources'
-import { isGenericStage, sendBackTarget, writesSpec, type StageConfig } from '@shared/pipeline'
+import { hasProveStage, isGenericStage, sendBackTarget, writesChecks, writesSpec, type StageConfig } from '@shared/pipeline'
 import { useConnectors } from '../../agents'
 import type { CrewMember, RunSummary } from '@shared/runs'
 import type { RepoDiff, TicketDetail, TicketOutputs } from '@shared/ticketDetail'
@@ -21,6 +21,8 @@ import { useCrew } from '../Board'
 import { SkimToggle } from '../../skim'
 import { EnvironmentPanel, OpenFileButton, ReviewDecision, Severity, StopBanner } from './panels'
 import { PlanFlow } from './PlanFlow'
+import { ProofCards, proofSummary } from './Proof'
+import { RunSteps } from './RunSteps'
 import { CiPanel, DoneSummary, LinearDetails, PrPanel, usePrs } from './shipping'
 
 function crewForStage(stage: StageConfig | undefined, crew: CrewMember[]): CrewMember | undefined {
@@ -114,6 +116,11 @@ function OutputsTab({ ticketId, outputs }: { ticketId: number; outputs: TicketOu
         <Markdown source={outputs.spec.markdown} />
       </OutputFile>
     ),
+    outputs.checks && (
+      <OutputFile key="checks" name="checks.md">
+        <Markdown source={outputs.checks.markdown} />
+      </OutputFile>
+    ),
     outputs.buildNotes && (
       <OutputFile key="notes" name="build-notes.md">
         <Markdown source={outputs.buildNotes.markdown} />
@@ -196,6 +203,44 @@ function OutputsTab({ ticketId, outputs }: { ticketId: number; outputs: TicketOu
         <span className="muted" style={{ fontSize: 13 }}>
           Earlier versions in <span className="mono">{outputs.dir}/history</span>: {outputs.history.join(', ')}
         </span>
+      )}
+    </div>
+  )
+}
+
+/** The ticket's proof of work: one card per check, with the Prove stage's result and evidence. */
+function ProofTab({ ticketId, outputs, hasProveStage: proves }: { ticketId: number; outputs: TicketOutputs | undefined; hasProveStage: boolean }): ReactElement {
+  if (!outputs) return <span className="muted">Loading…</span>
+  const proof = outputs.proof?.proof ?? null
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <h2 style={{ fontSize: 17 }}>Proof</h2>
+        {proof && <StatusPill status={proof.verdict === 'pass' ? 'passed' : 'failed'}>{proof.verdict === 'pass' ? 'Passed' : 'Failed'}</StatusPill>}
+        <span className="muted" style={{ fontSize: 13 }}>
+          {proof
+            ? `${proofSummary(proof)} · pass ${proof.pass}`
+            : outputs.proof
+              ? 'proof.json has problems, so its results are not shown.'
+              : proves
+                ? 'Not proved yet. The Prove stage runs these checks after Build.'
+                : "Not proved: this ticket's pipeline has no Prove stage."}
+        </span>
+        <div style={{ flex: 1 }} />
+        <SkimToggle />
+      </div>
+      {outputs.proof && outputs.proof.problems.length > 0 && <span className="error-text">{outputs.proof.problems.join('; ')}</span>}
+      {outputs.checks && outputs.checks.parsed.problems.length > 0 && <span className="error-text">checks.md: {outputs.checks.parsed.problems.join('; ')}</span>}
+      <ProofCards ticketId={ticketId} checks={outputs.checks?.parsed ?? null} proof={proof} />
+      {outputs.checks && outputs.checks.parsed.notChecked.length > 0 && (
+        <section className="panel" aria-label="Not checked">
+          <span className="label">Not checked</span>
+          {outputs.checks.parsed.notChecked.map((item) => (
+            <span key={item.id} style={{ fontSize: 14 }}>
+              <span className="mono">{item.id}</span> · {item.reason}
+            </span>
+          ))}
+        </section>
       )}
     </div>
   )
@@ -366,21 +411,28 @@ export function TicketScreen({ projectId, ticketId, tab, thread = null }: { proj
   const carryOnHint = resumesStage ? `Enter carries on ${viewedCrew?.name ?? 'the agent'}'s conversation in ${stage?.name}` : `Enter asks ${viewedCrew?.name ?? 'the agent'} about this work (read-only)`
   const nextStage = currentIndex >= 0 ? (stages[currentIndex + 1] ?? null) : null
   const builder = crewForStage(nextStage ?? undefined, crew)
+  // The stage's own list of steps sits above its conversation, while you're looking at that stage's latest run.
+  const stepsShown = Boolean(outputs?.progress && stage && viewedRun && viewedRun.stage === stage.id && viewedRun.id === detail.runs.at(-1)?.id)
   const session = (extras: { footer?: ReactNode; prefill?: { text: string; at: number } } = {}): ReactNode =>
     (ticket.stage !== 'done' || runId !== null) && (
-    <SessionPanel
-      footer={extras.footer}
-      prefill={extras.prefill}
-      crew={viewedCrew}
-      view={view}
-      onSend={canCarryOn ? (text, dictated) => window.eregion.continueTicketConversation(ticketId, text, dictated) : undefined}
-      sendHint={carryOnHint}
-      stageLabel={`${viewedStage?.name ?? 'Stage'} · ${ticket.key}`}
-      placeholder={<span>Nothing has run yet.</span>}
-    />
-  )
+      <>
+        {stepsShown && outputs?.progress && stage && <RunSteps progress={outputs.progress} stageName={stage.name} crewName={viewedCrew?.name ?? 'The agent'} running={ticket.status === 'running'} />}
+        <SessionPanel
+          footer={extras.footer}
+          prefill={extras.prefill}
+          crew={viewedCrew}
+          view={view}
+          onSend={canCarryOn ? (text, dictated) => window.eregion.continueTicketConversation(ticketId, text, dictated) : undefined}
+          sendHint={carryOnHint}
+          stageLabel={`${viewedStage?.name ?? 'Stage'} · ${ticket.key}`}
+          placeholder={<span>Nothing has run yet.</span>}
+        />
+      </>
+    )
   const tabs: { id: TicketTab; label: string }[] = [
     { id: 'conversation', label: 'Conversation' },
+    // Proof shows once the ticket has checks to prove.
+    ...(outputs?.checks || outputs?.proof ? [{ id: 'proof' as const, label: 'Proof' }] : []),
     { id: 'outputs', label: 'Outputs' },
     { id: 'diff', label: 'Diff' },
     { id: 'log', label: 'Raw log' }
@@ -507,6 +559,7 @@ export function TicketScreen({ projectId, ticketId, tab, thread = null }: { proj
                   builder={builder}
                   nextStage={nextStage}
                   wantsSpec={writesSpec(detail.stages)}
+                  wantsChecks={writesChecks(detail.stages)}
                   conversation={session}
                   viewingLatest={runId === (detail.runs.at(-1)?.id ?? null)}
                   onChange={(text, dictated) => window.eregion.continueTicketConversation(ticketId, text, dictated)}
@@ -525,6 +578,7 @@ export function TicketScreen({ projectId, ticketId, tab, thread = null }: { proj
               <EnvironmentPanel ticket={ticket} environment={detail.environment} repoNames={ticket.affectedRepos} />
             </div>
           )}
+          {tab === 'proof' && <ProofTab ticketId={ticketId} outputs={outputs} hasProveStage={hasProveStage(detail.stages)} />}
           {tab === 'outputs' && <OutputsTab ticketId={ticketId} outputs={outputs} />}
           {tab === 'diff' && <DiffTab ticketId={ticketId} thread={thread} />}
           {tab === 'log' && <LogTab detail={detail} crew={crew} />}
