@@ -4,6 +4,7 @@ import { BADGE_COLORS, cleanInitials, type Repo } from '@shared/model'
 import { NavIcon } from '../../components/icons'
 import { ProjectBadge } from '../../components/ui'
 import type { CommitStyle } from '@shared/commits'
+import type { NavServer, NavSettings } from '@shared/nav'
 import { useAction, useQuery } from '../../hooks'
 import { SetupFooter, type StepProps } from './ProjectSetup'
 
@@ -55,6 +56,7 @@ function RepoCard({ repo, first, last, onMove }: { repo: Repo; first: boolean; l
         </label>
         <input id={`gh-${repo.id}`} className="input mono" style={{ maxWidth: 320 }} placeholder="owner/name" value={draft.githubRepo} onChange={(event) => setDraft({ ...draft, githubRepo: event.target.value })} />
         <CommitSettings repo={repo} />
+        <NavigationSettings repo={repo} />
       </div>
       {dirty && (
         <button type="button" className="er-btn er-btn-primary er-btn-sm" style={{ alignSelf: 'flex-start' }} onClick={() => void save.run()} disabled={save.pending}>
@@ -113,6 +115,69 @@ function CommitSettings({ repo }: { repo: Repo }): ReactElement {
         )}
         {save.error && <span className="error-text">{save.error}</span>}
       </div>
+    </>
+  )
+}
+
+/**
+ * Following the code in this repo's diffs (go to definition, usages, hover): on or off, the language server, and
+ * what a worktree needs before it's indexed.
+ */
+function NavigationSettings({ repo }: { repo: Repo }): ReactElement {
+  const settings = useQuery(() => window.eregion.getNavSettings(repo.id), [repo.id])
+  const [before, setBefore] = useState('')
+  const [command, setCommand] = useState('')
+  useEffect(() => {
+    setBefore(settings.data?.beforeIndexing ?? '')
+    setCommand(settings.data?.command ?? '')
+  }, [settings.data])
+  const save = useAction(async (patch: Partial<NavSettings>) => {
+    await window.eregion.saveNavSettings(repo.id, patch)
+    await settings.reload()
+  })
+  const current = settings.data
+  return (
+    <>
+      <span className="muted">Code navigation</span>
+      {!current ? (
+        <span className="muted">{settings.error ?? 'Loading…'}</span>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+            <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <input type="checkbox" checked={current.enabled} onChange={(event) => void save.run({ enabled: event.target.checked })} />
+              Go to definition and usages in this repo's diffs
+            </label>
+            {current.enabled && (
+              <select className="select" aria-label="Language server" style={{ width: 'auto' }} value={current.server} onChange={(event) => void save.run({ server: event.target.value as NavServer })}>
+                <option value="intelephense">Intelephense (PHP, recommended)</option>
+                <option value="phpactor">Phpactor (PHP)</option>
+              </select>
+            )}
+          </div>
+          {current.enabled && (
+            <>
+              <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13 }}>
+                <input type="checkbox" checked={current.useMainVendor} onChange={(event) => void save.run({ useMainVendor: event.target.checked })} />
+                When a worktree has no vendor folder, read this checkout's (packages and IDE helpers kept there)
+              </label>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <input className="input mono" aria-label="Run before indexing" style={{ maxWidth: 420, flex: 1 }} placeholder="Run before indexing (optional): composer install --no-scripts" value={before} onChange={(event) => setBefore(event.target.value)} />
+                <input className="input mono" aria-label="Server command" style={{ maxWidth: 220 }} placeholder={`Command: ${current.server}`} value={command} onChange={(event) => setCommand(event.target.value)} />
+                {(before !== current.beforeIndexing || command !== current.command) && (
+                  <button type="button" className="er-btn er-btn-sm" onClick={() => void save.run({ beforeIndexing: before, command })} disabled={save.pending}>
+                    Save
+                  </button>
+                )}
+              </div>
+              <span className="muted" style={{ fontSize: 13 }}>
+                The server starts the first time you go to a definition in a diff, and stops after 10 minutes unused. "Run before indexing" runs once in each worktree, in the worktree's folder.
+              </span>
+            </>
+          )}
+          {save.error && <span className="error-text">{save.error}</span>}
+        </div>
+      )}
     </>
   )
 }

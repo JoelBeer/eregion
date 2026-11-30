@@ -1,0 +1,225 @@
+import { useEffect, useState, type ReactElement } from 'react'
+import type { ReviewRequest, ReviewSummary } from '@shared/reviews'
+import { useAction, useQuery } from '../../hooks'
+import { href, navigate } from '../../router'
+
+function ago(iso: string): string {
+  const seconds = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000))
+  if (seconds < 3600) return `${Math.max(1, Math.round(seconds / 60))} min ago`
+  if (seconds < 86_400) return `${Math.round(seconds / 3600)} h ago`
+  return `${Math.round(seconds / 86_400)} d ago`
+}
+
+function Chip({ children, tone = 'neutral', title }: { children: string; tone?: 'neutral' | 'amber' | 'info'; title?: string }): ReactElement {
+  const colours = { neutral: ['#F0F4F5', 'var(--ink-600)'], amber: ['var(--amber-100)', 'var(--amber-800)'], info: ['var(--aqua-50)', '#2F6F8F'] }[tone]
+  return (
+    <span title={title} style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 999, background: colours[0], color: colours[1], whiteSpace: 'nowrap' }}>
+      {children}
+    </span>
+  )
+}
+
+/** "3 new commits", "New commits" when the count isn't known, or nothing. */
+export function updatedLabel(review: Pick<ReviewSummary, 'headSha' | 'remoteHeadSha' | 'newCommits'>): string | null {
+  if (!review.remoteHeadSha || review.remoteHeadSha === review.headSha) return null
+  if (review.newCommits) return `Updated: ${review.newCommits} new commit${review.newCommits === 1 ? '' : 's'}`
+  return 'Updated'
+}
+
+function RequestRow({ request, projectId }: { request: ReviewRequest; projectId: number }): ReactElement {
+  const start = useAction(async () => {
+    const review = await window.eregion.startReview(projectId, { url: request.url })
+    navigate({ name: 'review', projectId, reviewId: review.id })
+  })
+  return (
+    <li style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 0', borderTop: '1px solid var(--divider-100, #E6EEF2)', flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flex: 1, minWidth: 240 }}>
+        <span>
+          <span className="mono muted" style={{ fontSize: 13 }}>
+            {request.repo} #{request.number}
+          </span>{' '}
+          <strong>{request.title}</strong>
+        </span>
+        <span className="muted" style={{ fontSize: 13 }}>
+          {request.author} · updated {ago(request.updatedAt)}
+        </span>
+      </div>
+      {request.draft && <Chip>Draft</Chip>}
+      {request.reviewId ? (
+        <a className="er-btn er-btn-sm" href={href({ name: 'review', projectId, reviewId: request.reviewId })}>
+          Open review
+        </a>
+      ) : (
+        <button type="button" className="er-btn er-btn-sm er-btn-primary" onClick={() => void start.run()} disabled={start.pending}>
+          {start.pending ? 'Fetching…' : 'Start review'}
+        </button>
+      )}
+      {start.error && <span className="error-text" style={{ flexBasis: '100%' }}>{start.error}</span>}
+    </li>
+  )
+}
+
+function ReviewRow({ review, projectId }: { review: ReviewSummary; projectId: number }): ReactElement {
+  const updated = updatedLabel(review)
+  return (
+    <li style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 0', borderTop: '1px solid var(--divider-100, #E6EEF2)', flexWrap: 'wrap' }}>
+      <a href={href({ name: 'review', projectId, reviewId: review.id })} style={{ display: 'flex', flexDirection: 'column', gap: 2, flex: 1, minWidth: 240, textDecoration: 'none', color: 'inherit' }}>
+        <span>
+          <span className="mono muted" style={{ fontSize: 13 }}>
+            {review.repo} {review.kind === 'pr' ? `#${review.prNumber}` : review.headRef}
+          </span>{' '}
+          <strong>{review.title}</strong>
+        </span>
+        <span className="muted" style={{ fontSize: 13 }}>
+          {review.author ? `${review.author} · ` : ''}into {review.baseRef}
+        </span>
+      </a>
+      {review.state === 'merged' && <Chip>Merged</Chip>}
+      {review.state === 'closed' && <Chip>Closed</Chip>}
+      {updated && (
+        <Chip tone="amber" title="The author pushed after you opened this review. Pull latest on the review brings them in.">
+          {updated}
+        </Chip>
+      )}
+      {review.newComments > 0 && (
+        <Chip tone="info" title="Comments by other people since you last opened this review">{`${review.newComments} new comment${review.newComments === 1 ? '' : 's'}`}</Chip>
+      )}
+      {review.checkError && (
+        <span className="muted" style={{ fontSize: 12, flexBasis: '100%' }}>
+          Couldn't check GitHub: {review.checkError}
+        </span>
+      )}
+    </li>
+  )
+}
+
+/**
+ * Reviews: PRs on this project's repos waiting for your review, the reviews you have open, and a box to review
+ * any PR (from its link) or branch. Each review gets its own detached worktree.
+ */
+export function Reviews({ projectId }: { projectId: number }): ReactElement {
+  const project = useQuery(() => window.eregion.getProject(projectId), [projectId])
+  const requests = useQuery(() => window.eregion.listReviewRequests(projectId), [projectId], (event) => event.type === 'reviews-changed' && event.projectId === projectId)
+  const reviews = useQuery(() => window.eregion.listReviews(projectId), [projectId], (event) => event.type === 'reviews-changed' && event.projectId === projectId)
+  const [link, setLink] = useState('')
+  const [repoId, setRepoId] = useState<number | null>(null)
+  const [branch, setBranch] = useState('')
+
+  // GitHub is checked again every 2 minutes and when the window gets focus.
+  useEffect(() => {
+    const again = (): void => {
+      void requests.reload()
+      void reviews.reload()
+    }
+    const timer = setInterval(again, 2 * 60_000)
+    window.addEventListener('focus', again)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener('focus', again)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId])
+
+  const repos = project.data?.repos ?? []
+  const chosenRepo = repoId ?? repos[0]?.id ?? null
+  const startLink = useAction(async () => {
+    const review = await window.eregion.startReview(projectId, { url: link })
+    navigate({ name: 'review', projectId, reviewId: review.id })
+  })
+  const startBranch = useAction(async () => {
+    if (chosenRepo === null) return
+    const review = await window.eregion.startReview(projectId, { repoId: chosenRepo, branch })
+    navigate({ name: 'review', projectId, reviewId: review.id })
+  })
+  const githubRepos = repos.filter((repo) => repo.githubRepo)
+
+  return (
+    <main style={{ flex: 1, minWidth: 0, padding: '24px 28px', display: 'flex', flexDirection: 'column', gap: 18 }}>
+      <header style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <h1 style={{ fontSize: 26 }}>Reviews</h1>
+        <span className="muted">Review a colleague's PR or branch in its own worktree, with its GitHub comments beside the code.</span>
+      </header>
+
+      <section className="panel" aria-label="Waiting for your review">
+        <h2 style={{ fontSize: 17 }}>Waiting for your review</h2>
+        {githubRepos.length === 0 && <span className="muted">None of this project's repos is on GitHub, so there's nothing to list.</span>}
+        {requests.error && <span className="error-text">Couldn't ask GitHub: {requests.error}</span>}
+        {githubRepos.length > 0 && !requests.data && !requests.error && <span className="muted">Asking GitHub…</span>}
+        {requests.data && requests.data.length === 0 && githubRepos.length > 0 && <span className="muted">No open PRs on {githubRepos.map((repo) => repo.githubRepo).join(', ')} are waiting for your review.</span>}
+        {requests.data && requests.data.length > 0 && (
+          <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+            {requests.data.map((request) => (
+              <RequestRow key={request.url} request={request} projectId={projectId} />
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="panel" aria-label="Your reviews">
+        <h2 style={{ fontSize: 17 }}>Your reviews</h2>
+        {reviews.error && <span className="error-text">{reviews.error}</span>}
+        {!reviews.data && !reviews.error && <span className="muted">Loading…</span>}
+        {reviews.data && reviews.data.length === 0 && <span className="muted">You haven't opened a review yet. Start one from the list above, or from a link below.</span>}
+        {reviews.data && reviews.data.length > 0 && (
+          <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+            {reviews.data.map((review) => (
+              <ReviewRow key={review.id} review={review} projectId={projectId} />
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="panel" aria-label="Review a PR or branch">
+        <h2 style={{ fontSize: 17 }}>Review a PR or branch</h2>
+        <form
+          style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}
+          onSubmit={(event) => {
+            event.preventDefault()
+            void startLink.run()
+          }}
+        >
+          <label htmlFor="review-link" style={{ fontSize: 14 }}>
+            PR link
+          </label>
+          <input id="review-link" className="input" style={{ flex: '1 1 320px' }} placeholder="https://github.com/owner/repo/pull/123" value={link} onChange={(event) => setLink(event.target.value)} />
+          <button type="submit" className="er-btn er-btn-primary" disabled={!link.trim() || startLink.pending}>
+            {startLink.pending ? 'Fetching…' : 'Start review'}
+          </button>
+        </form>
+        {startLink.error && <span className="error-text">{startLink.error}</span>}
+        {repos.length > 0 && (
+          <form
+            style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}
+            onSubmit={(event) => {
+              event.preventDefault()
+              void startBranch.run()
+            }}
+          >
+            <label htmlFor="review-branch" style={{ fontSize: 14 }}>
+              Or a branch of
+            </label>
+            {repos.length > 1 ? (
+              <select className="input" aria-label="Repo" style={{ width: 'auto' }} value={chosenRepo ?? ''} onChange={(event) => setRepoId(Number(event.target.value))}>
+                {repos.map((repo) => (
+                  <option key={repo.id} value={repo.id}>
+                    {repo.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="mono">{repos[0].name}</span>
+            )}
+            <input id="review-branch" className="input" style={{ flex: '1 1 240px' }} placeholder="feature/invoices" value={branch} onChange={(event) => setBranch(event.target.value)} />
+            <button type="submit" className="er-btn" disabled={!branch.trim() || startBranch.pending}>
+              {startBranch.pending ? 'Fetching…' : 'Start review'}
+            </button>
+          </form>
+        )}
+        {startBranch.error && <span className="error-text">{startBranch.error}</span>}
+        <span className="muted" style={{ fontSize: 13 }}>
+          Eregion fetches it into a worktree of its own under ~/.eregion, detached, so none of your branches change and there's nothing to push.
+        </span>
+      </section>
+    </main>
+  )
+}

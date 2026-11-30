@@ -276,5 +276,42 @@ export const migrations: string[] = [
   `
   ALTER TABLE repos ADD COLUMN commit_style TEXT NOT NULL DEFAULT 'detect';
   ALTER TABLE repos ADD COLUMN commit_types TEXT NOT NULL DEFAULT '[]';
+  `,
+  // Files you've marked viewed in a diff, with the blob you saw: a later commit that changes the file shows it
+  // as changed since you viewed it. The subject is what the diff is of (`ticket:<id>`).
+  `
+  CREATE TABLE diff_views (
+    subject TEXT NOT NULL,
+    repo TEXT NOT NULL,
+    path TEXT NOT NULL,
+    blob TEXT NOT NULL,
+    viewed_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (subject, repo, path)
+  );
+  `,
+  // PRs and branches you review in Eregion, each in its own detached worktree; and when you last opened a
+  // diff's comments (`ticket:<id>` or `review:<id>`), so later ones show as new.
+  `
+  CREATE TABLE reviews (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    repo_id INTEGER NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('pr', 'branch')),
+    pr_number INTEGER,
+    pr_url TEXT,
+    title TEXT NOT NULL DEFAULT '',
+    author TEXT,
+    base_ref TEXT NOT NULL,
+    head_ref TEXT NOT NULL,
+    head_sha TEXT NOT NULL,
+    remote_head_sha TEXT,
+    state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'merged', 'closed', 'removed')),
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX reviews_project ON reviews(project_id, state);
+  CREATE TABLE diff_seen (
+    subject TEXT PRIMARY KEY,
+    seen_at TEXT NOT NULL
+  );
   `
 ]

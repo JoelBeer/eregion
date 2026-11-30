@@ -162,6 +162,58 @@ export class Workspaces {
     return { path: folder, repos }
   }
 
+  /** Where a review's worktree lives: ~/.eregion/<project>/reviews/<slug>, in the repo's runtime. */
+  async reviewWorktreePath(project: Project, repo: Repo, slug: string): Promise<string> {
+    const runner = this.runnerFor(repo.runtime, project)
+    return runner.join(await this.root(runner, repo.runtime), this.projectFolder(project), 'reviews', slug)
+  }
+
+  /**
+   * Fetches what's being reviewed into a ref of Eregion's own (`refs/eregion/reviews/<slug>`) and puts the review's
+   * worktree on it, detached: no local branch that could clash with yours, and nothing to push. A PR comes from
+   * GitHub's pull ref, so PRs from forks work too. The base branch is fetched as well, for the diff. Called again,
+   * it fetches the latest and moves the worktree on. Returns the worktree and the commit it's on.
+   */
+  async fetchReviewWorktree(project: Project, repo: Repo, slug: string, target: { prNumber: number } | { branch: string }, baseBranch: string): Promise<{ path: string; sha: string }> {
+    const runner = this.runnerFor(repo.runtime, project)
+    const path = await this.reviewWorktreePath(project, repo, slug)
+    const ref = `refs/eregion/reviews/${slug}`
+    const source = 'prNumber' in target ? `refs/pull/${target.prNumber}/head` : `refs/heads/${target.branch}`
+    return this.withRepoLock(repo, async () => {
+      await gitIn(runner, repo.path, ['fetch', '--no-tags', 'origin', `+${source}:${ref}`, `+refs/heads/${baseBranch}:refs/remotes/origin/${baseBranch}`])
+      const sha = await gitIn(runner, repo.path, ['rev-parse', ref])
+      await ensureWorktree(runner, repo.path, path, ref, null)
+      await gitIn(runner, path, ['checkout', '--detach', '--force', sha])
+      return { path, sha }
+    })
+  }
+
+  /** The commit a review's branch is at on origin now, without changing the worktree; null when it's gone. */
+  async remoteReviewHead(project: Project, repo: Repo, target: { prNumber: number } | { branch: string }): Promise<string | null> {
+    const runner = this.runnerFor(repo.runtime, project)
+    const source = 'prNumber' in target ? `refs/pull/${target.prNumber}/head` : `refs/heads/${target.branch}`
+    const result = await runner.exec(['git', 'ls-remote', 'origin', source], { cwd: repo.path, timeoutMs: 60_000 })
+    if (result.code !== 0) throw new Error(`git ls-remote failed: ${(result.stderr || result.stdout).trim()}`)
+    return result.stdout.trim().split(/\s+/)[0] || null
+  }
+
+  /** How many commits `to` has that `from` doesn't, in the repo; null when either isn't fetched. */
+  async commitsBetween(project: Project, repo: Repo, from: string, to: string): Promise<number | null> {
+    const runner = this.runnerFor(repo.runtime, project)
+    const result = await runner.exec(['git', 'rev-list', '--count', `${from}..${to}`], { cwd: repo.path, timeoutMs: 60_000 })
+    return result.code === 0 ? Number(result.stdout.trim()) : null
+  }
+
+  /** Removes a review's worktree and its ref. */
+  async removeReviewWorktree(project: Project, repo: Repo, slug: string): Promise<void> {
+    const runner = this.runnerFor(repo.runtime, project)
+    const path = await this.reviewWorktreePath(project, repo, slug)
+    await this.withRepoLock(repo, async () => {
+      await removeWorktree(runner, repo.path, path)
+      await runner.exec(['git', 'update-ref', '-d', `refs/eregion/reviews/${slug}`], { cwd: repo.path, timeoutMs: 60_000 })
+    })
+  }
+
   private update(environment: Environment, patch: Partial<Environment> = {}): void {
     Object.assign(environment, patch)
     this.onChange({ ...environment, repos: environment.repos.map((repo) => ({ ...repo })), services: [...environment.services] })

@@ -6,7 +6,9 @@
   "license": "MIT",
   "author": "Joel Beer",
   "repository": "github:JoelBeer/eregion",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "main": "./out/main/index.js",
   "scripts": {
     "postinstall": "install-electron",
@@ -24,6 +26,7 @@
   "dependencies": {
     "@huggingface/transformers": "^4.3.1",
     "better-sqlite3": "^13.0.3",
+    "monaco-editor": "0.57.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

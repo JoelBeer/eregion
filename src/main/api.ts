@@ -19,7 +19,12 @@ import type { Ticket } from '@shared/tickets'
 import { getSetting, setSetting } from './db'
 import { PipelineEngine } from './pipeline/engine'
 import { PipelineStore, TicketStore } from './pipeline/stores'
-import { backgroundErrorHandler, createTicketsApi } from './ticketsApi'
+import { backgroundErrorHandler, createTicketsApi, ticketDiffTargets } from './ticketsApi'
+import { GitHubReviews } from './integrations/githubReviews'
+import { createReviewsApi } from './reviews/reviews'
+import { createNavApi } from './lsp/navApi'
+import { LanguageServers } from './lsp/servers'
+import { ReviewStore } from './reviews/store'
 import { GhCli, readGitHubAccount, type GitHub } from './integrations/github'
 import { availableRuntimes, runnerFor, runtimeLabel } from './runner'
 import type { RunnerFor } from './runner/types'
@@ -77,6 +82,8 @@ export interface BackendOptions {
   agentCommand?: (crew: CrewMember) => string[] | undefined
   /** Replaces gh, for tests. */
   github?: GitHub
+  /** GitHub review threads and drafts; tests pass a fake. */
+  githubReviews?: GitHubReviews
   /** Replaces fetch for Linear's API, for tests. */
   fetch?: FetchLike
   /** Starts the Linear sync and Watch CI timers. The app does; tests don't. */
@@ -206,6 +213,29 @@ export function createBackend(db: Db, host: Host, options: BackendOptions = {}):
     changed: (projectId) => host.emit({ type: 'forge-changed', projectId }),
     ticketContext: (ticketId, folder) => ticketContext({ engine, tickets, workspaces, prs }, ticketId, folder)
   })
+  const { diffTargets, ...reviewsApi } = createReviewsApi({
+    db,
+    store: new ReviewStore(db),
+    projects,
+    tickets,
+    prs,
+    workspaces,
+    runnerFor: projectRunnerFor,
+    github: options.githubReviews ?? new GitHubReviews(),
+    ticketTargets: (ticket) => ticketDiffTargets({ projects, workspaces, engine }, ticket),
+    changed: (projectId) => host.emit({ type: 'reviews-changed', projectId })
+  })
+  // Language servers for following the code in diffs; their index lives in ~/.eregion/lsp-cache in each runtime.
+  const homes = new Map<string, Promise<string>>()
+  const languageServers = new LanguageServers({
+    cacheRoot: (runner) => {
+      const runtime = JSON.stringify(runner.runtime)
+      if (!homes.has(runtime)) homes.set(runtime, runner.exec(['sh', '-c', 'printf %s "$HOME"']).then((result) => runner.join(result.stdout || '/tmp', '.eregion', 'lsp-cache')))
+      return homes.get(runtime) as Promise<string>
+    },
+    changed: () => host.emit({ type: 'nav-changed' })
+  })
+  const navApi = createNavApi({ db, targets: diffTargets, servers: languageServers, changed: () => host.emit({ type: 'nav-changed' }) })
   const prStage = new PrStage(engine, prs, github)
   const ci = new CiWatcher(engine, prs, github)
   engine.recover()
@@ -444,6 +474,8 @@ export function createBackend(db: Db, host: Host, options: BackendOptions = {}):
     },
 
     ...ticketsApi,
+    ...reviewsApi,
+    ...navApi,
     getSetting: async (key, fallback) => getSetting(db, key, fallback),
     setSetting: async (key, value) => setSetting(db, key, value),
 
@@ -551,6 +583,7 @@ export function createBackend(db: Db, host: Host, options: BackendOptions = {}):
       linearAuth.cancelSignIn()
       await agents.stopAll()
       await services.stopAll()
+      await languageServers.stopAll()
     }
   }
 }

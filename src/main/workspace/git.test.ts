@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { NativeRunner } from '../runner/native'
 import { git, makeRepo } from '../testing/git'
-import { ensureWorktree, GitError, physicalPath, pushBranch, removeWorktree, syncWithOrigin } from './git'
+import { blobsAt, branchDiff, ensureWorktree, fileAt, generatedByAttributes, GitError, mergeBase, physicalPath, pushBranch, removeWorktree, syncWithOrigin } from './git'
 
 const runner = new NativeRunner()
 
@@ -93,5 +93,39 @@ describe.skipIf(process.platform === 'win32')('worktrees through a symlinked fol
     expect(existsSync(path)).toBe(false)
     expect(git(repo.clone, 'worktree', 'list')).not.toContain('WM-1')
     git(repo.clone, 'branch', '-D', 'wm-1')
+  })
+})
+
+describe.skipIf(process.platform === 'win32')('diff file contents', () => {
+  it('reads both sides against the merge base, after the base has moved on', async () => {
+    const repo = await makeRepo({ 'app.txt': 'one\n', 'old.txt': 'keep me\n', 'gone.txt': 'bye\n' })
+    const { clone } = repo
+    for (const [key, value] of [['user.name', 'Test'], ['user.email', 'test@example.com']]) git(clone, 'config', key, value)
+    git(clone, 'switch', '-c', 'ticket')
+    await commit(clone, 'app.txt', 'one\ntwo\n', 'Change app')
+    git(clone, 'mv', 'old.txt', 'new.txt')
+    git(clone, 'rm', '-q', 'gone.txt')
+    await writeFile(join(clone, 'package-lock.json'), '{}\n')
+    await writeFile(join(clone, '.gitattributes'), 'schema.graphql linguist-generated\n')
+    await commit(clone, 'schema.graphql', 'type Q { a: Int }\n', 'Rename, delete, generate')
+    // Someone else moves main on after the branch started: the diff must not show their change.
+    git(clone, 'switch', 'main')
+    await commit(clone, 'app.txt', 'zero\none\n', 'Main moves on')
+    git(clone, 'push', 'origin', 'main')
+    git(clone, 'switch', 'ticket')
+
+    const start = await mergeBase(runner, clone, 'origin/main')
+    expect(start).toBe(git(clone, 'rev-parse', 'main~1'))
+    expect(await fileAt(runner, clone, start, 'app.txt')).toBe('one\n')
+    expect(await fileAt(runner, clone, 'HEAD', 'app.txt')).toBe('one\ntwo\n')
+    expect(await fileAt(runner, clone, 'HEAD', 'gone.txt')).toBeNull()
+    expect(await fileAt(runner, clone, start, 'old.txt')).toBe('keep me\n')
+
+    const blobs = await blobsAt(runner, clone, 'HEAD', ['app.txt', 'new.txt', 'gone.txt'])
+    expect([...blobs.keys()]).toEqual(['app.txt', 'new.txt'])
+    expect(blobs.get('app.txt')).toEqual({ blob: git(clone, 'rev-parse', 'HEAD:app.txt'), size: 8 })
+
+    expect(await generatedByAttributes(runner, clone, ['schema.graphql', 'app.txt'])).toEqual(new Set(['schema.graphql']))
+    expect(await branchDiff(runner, clone, 'origin/main')).not.toContain('zero')
   })
 })

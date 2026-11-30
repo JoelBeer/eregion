@@ -3,7 +3,8 @@ import type { EregionApi } from '@shared/api'
 import { ticketCard } from '@shared/cards'
 import { parseBuildNotes, parseFixes, parsePlan, parseReview, parseSpec } from '@shared/outputs'
 import { REVIEWER_NOTES } from '@shared/pipeline'
-import { parseDiff, type RepoDiff, type TicketOutputs } from '@shared/ticketDetail'
+import { reviewerNoteTags, ticketSubject } from '@shared/diffReview'
+import type { DiffFile, RepoDiff, TicketOutputs } from '@shared/ticketDetail'
 import type { Ticket, TicketCard } from '@shared/tickets'
 import type { Db } from './db'
 import type { CrewStore } from './agents/crew'
@@ -12,7 +13,8 @@ import type { RunStore } from './agents/runs'
 import type { PipelineEngine } from './pipeline/engine'
 import type { PipelineStore, TicketStore } from './pipeline/stores'
 import type { ProjectStore } from './projects/store'
-import { branchDiff, filesToReview } from './workspace/git'
+import { filesToReview } from './workspace/git'
+import { readRepoDiff, type DiffTarget } from './diffs'
 import type { Workspaces } from './workspace/workspaces'
 import type { Editors } from './editors'
 import type { Runner } from './runner/types'
@@ -77,6 +79,21 @@ export interface TicketsApiDeps {
 function background(deps: TicketsApiDeps, ticketId: number, task: () => Promise<void>): Promise<void> {
   void task().catch((error: Error) => deps.onBackgroundError(ticketId, error))
   return Promise.resolve()
+}
+
+/** A ticket's changing repos for its diff: each worktree, compared with origin's default branch. */
+export async function ticketDiffTargets(deps: Pick<TicketsApiDeps, 'projects' | 'workspaces' | 'engine'>, ticket: Ticket): Promise<DiffTarget[]> {
+  const project = deps.projects.get(ticket.projectId)
+  const environment = deps.workspaces.get(`ticket:${ticket.id}`)
+  const runner = deps.engine.runner(project)
+  const result: DiffTarget[] = []
+  for (const repo of project.repos) {
+    if (!ticket.affectedRepos.includes(repo.name)) continue
+    const state = environment?.repos.find((item) => item.repoId === repo.id)
+    const path = state?.path ?? (await deps.workspaces.worktreePath(project, repo, ticket.key))
+    result.push({ repo: repo.name, repoId: repo.id, mainPath: repo.path, runner, path, base: `origin/${repo.defaultBranch}`, branch: ticket.branch })
+  }
+  return result
 }
 
 export function createTicketsApi(deps: TicketsApiDeps): TicketsApi {
@@ -192,13 +209,11 @@ export function createTicketsApi(deps: TicketsApiDeps): TicketsApi {
     getTicketOutputs: async (ticketId) => readOutputs(tickets.get(ticketId)),
     getTicketDiff: async (ticketId) => {
       const ticket = tickets.get(ticketId)
-      const project = projects.get(ticket.projectId)
-      const environment = workspaces.get(`ticket:${ticketId}`)
       const outputs = await readOutputs(ticket).catch(() => null)
       const severities = new Map((outputs?.review?.review?.issues ?? []).map((issue) => [issue.id, issue.severity]))
       let previousIssues: Map<string, string> = severities
       try {
-        const runner = engine.runner(project)
+        const runner = engine.runner(projects.get(ticket.projectId))
         const history = outputs?.history.filter((name) => name.startsWith('review-')).sort() ?? []
         for (const name of history) {
           const text = await runner.readFile(runner.join(outputs?.dir ?? '', 'history', name))
@@ -207,24 +222,18 @@ export function createTicketsApi(deps: TicketsApiDeps): TicketsApi {
       } catch {
         previousIssues = severities
       }
+      const subject = ticketSubject(ticketId)
       const result: RepoDiff[] = []
-      for (const repo of project.repos) {
-        const state = environment?.repos.find((item) => item.repoId === repo.id)
-        const runner = engine.runner(project)
-        const path = state?.path ?? (await workspaces.worktreePath(project, repo, ticket.key))
-        const base = `origin/${repo.defaultBranch}`
-        if (!ticket.affectedRepos.includes(repo.name)) continue
-        try {
-          const files = parseDiff(await branchDiff(runner, path, base)).map((file) => ({
-            ...file,
+      for (const target of await ticketDiffTargets(deps, ticket)) {
+        const notes = outputs?.reviewerNotes ? reviewerNoteTags(outputs.reviewerNotes, target.repo) : new Map<string, DiffFile['note']>()
+        result.push(
+          await readRepoDiff(db, subject, target, (file) => ({
             fixes: (outputs?.fixes?.fixes ?? [])
-              .filter((fix) => fix.fixed && (fix.files.includes(`${repo.name}/${file.path}`) || fix.files.includes(file.path)))
-              .map((fix) => ({ issueId: fix.issueId, severity: previousIssues.get(fix.issueId) ?? 'medium' }))
+              .filter((fix) => fix.fixed && (fix.files.includes(`${target.repo}/${file.path}`) || fix.files.includes(file.path)))
+              .map((fix) => ({ issueId: fix.issueId, severity: previousIssues.get(fix.issueId) ?? 'medium' })),
+            note: notes.get(file.path) ?? null
           }))
-          result.push({ repo: repo.name, branch: ticket.branch, base, files, error: null })
-        } catch (error) {
-          result.push({ repo: repo.name, branch: ticket.branch, base, files: [], error: (error as Error).message })
-        }
+        )
       }
       return result
     },

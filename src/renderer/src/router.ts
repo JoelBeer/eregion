@@ -26,6 +26,8 @@ export type Route =
   | { name: 'settings'; tab: string }
   | { name: 'costs'; projectId: number }
   | { name: 'forge'; projectId: number; chatId: number | null }
+  | { name: 'reviews'; projectId: number }
+  | { name: 'review'; projectId: number; reviewId: number }
   | { name: 'crew'; view: 'list' | 'new' | 'catalogue' | 'edit'; id: number | null }
 
 export function parseRoute(hash: string): Route {
@@ -40,6 +42,10 @@ export function parseRoute(hash: string): Route {
       }
       if (Number.isInteger(id) && parts[2] === 'board') return { name: 'board', projectId: id }
       if (Number.isInteger(id) && parts[2] === 'costs') return { name: 'costs', projectId: id }
+      if (Number.isInteger(id) && parts[2] === 'reviews') {
+        const reviewId = Number(parts[3])
+        return parts[3] && Number.isInteger(reviewId) ? { name: 'review', projectId: id, reviewId } : { name: 'reviews', projectId: id }
+      }
       if (Number.isInteger(id) && parts[2] === 'forge') return { name: 'forge', projectId: id, chatId: Number.isInteger(Number(parts[3])) && parts[3] ? Number(parts[3]) : null }
       if (Number.isInteger(id) && parts[2] === 'tickets' && Number.isInteger(Number(parts[3]))) {
         const tab = TICKET_TABS.includes(parts[4] as TicketTab) ? (parts[4] as TicketTab) : 'conversation'
@@ -78,6 +84,10 @@ export function href(route: Route): string {
       return `#/settings/${route.tab}`
     case 'costs':
       return `#/projects/${route.projectId}/costs`
+    case 'reviews':
+      return `#/projects/${route.projectId}/reviews`
+    case 'review':
+      return `#/projects/${route.projectId}/reviews/${route.reviewId}`
     case 'forge':
       return `#/projects/${route.projectId}/forge${route.chatId ? `/${route.chatId}` : ''}`
     case 'crew':

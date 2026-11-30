@@ -194,3 +194,42 @@ export async function filesToReview(runner: Runner, path: string, base: string):
 export async function branchDiff(runner: Runner, path: string, base: string): Promise<string> {
   return gitIn(runner, path, ['diff', '--no-color', '--find-renames', `${base}...HEAD`], 60_000)
 }
+
+/** Where the branch left its base: the left side of `base...HEAD`, which is what the Diff tab compares against. */
+export async function mergeBase(runner: Runner, path: string, base: string): Promise<string> {
+  return gitIn(runner, path, ['merge-base', base, 'HEAD'], 60_000)
+}
+
+/** The blob and size of each file at a commit; files missing there are left out. One git call, paths on stdin. */
+export async function blobsAt(runner: Runner, path: string, rev: string, files: string[]): Promise<Map<string, { blob: string; size: number }>> {
+  const blobs = new Map<string, { blob: string; size: number }>()
+  const wanted = files.filter((file) => !file.includes('\n'))
+  if (wanted.length === 0) return blobs
+  const result = await runner.exec(['git', 'cat-file', '--batch-check'], { cwd: path, timeoutMs: 60_000, input: wanted.map((file) => `${rev}:${file}`).join('\n') + '\n' })
+  if (result.code !== 0) throw new GitError(`git cat-file failed: ${(result.stderr || result.stdout).trim()}`)
+  const lines = result.stdout.split('\n')
+  wanted.forEach((file, index) => {
+    const match = lines[index]?.match(/^([0-9a-f]{40,64}) blob (\d+)$/)
+    if (match) blobs.set(file, { blob: match[1], size: Number(match[2]) })
+  })
+  return blobs
+}
+
+/** A file's content at a commit, untrimmed; null when it isn't there. */
+export async function fileAt(runner: Runner, path: string, rev: string, file: string): Promise<string | null> {
+  const result = await runner.exec(['git', 'show', `${rev}:${file}`], { cwd: path, timeoutMs: 60_000 })
+  return result.code === 0 ? result.stdout : null
+}
+
+/** The files `.gitattributes` marks linguist-generated. Paths go on stdin, so long lists are fine. */
+export async function generatedByAttributes(runner: Runner, path: string, files: string[]): Promise<Set<string>> {
+  const generated = new Set<string>()
+  if (files.length === 0) return generated
+  const result = await runner.exec(['git', 'check-attr', '--stdin', '-z', 'linguist-generated'], { cwd: path, timeoutMs: 60_000, input: files.join('\0') + '\0' })
+  if (result.code !== 0) return generated
+  const parts = result.stdout.split('\0')
+  for (let index = 0; index + 2 < parts.length; index += 3) {
+    if (parts[index + 2] === 'set' || parts[index + 2] === 'true') generated.add(parts[index])
+  }
+  return generated
+}

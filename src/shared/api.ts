@@ -4,7 +4,9 @@ import type { Environment } from './environment'
 import type { CrewMember, RunView } from './runs'
 import type { StageConfig } from './pipeline'
 import type { PipelineVersionSummary } from './pipelineDiff'
-import type { RepoDiff, TicketDetail, TicketOutputs } from './ticketDetail'
+import type { DiffFileContents, RepoDiff, TicketDetail, TicketOutputs } from './ticketDetail'
+import type { NavLocation, NavSettings, NavStatus, NavSymbol, NavTextMatch, NavWorkspaceSymbol } from './nav'
+import type { NewThread, RepoThreads, Review, ReviewEvent, ReviewRequest, ReviewSummary, StartReview } from './reviews'
 import type { Ticket, TicketCard } from './tickets'
 import type { AppInfo, ToolCheck } from './types'
 import type { EditorChoice, EditorInfo, OpenedInEditor } from './editors'
@@ -139,6 +141,62 @@ export interface EregionApi {
   getTicket(ticketId: number): Promise<TicketDetail>
   getTicketOutputs(ticketId: number): Promise<TicketOutputs>
   getTicketDiff(ticketId: number): Promise<RepoDiff[]>
+  /** Open PRs on the project's repos where your review is requested. */
+  listReviewRequests(projectId: number): Promise<ReviewRequest[]>
+  /** The project's reviews, each checked on GitHub (or origin) for new commits and comments. */
+  listReviews(projectId: number): Promise<ReviewSummary[]>
+  /** Starts reviewing a PR (from its link) or a branch: fetches it into a detached worktree. An open review of it is returned as it is. */
+  startReview(projectId: number, start: StartReview): Promise<Review>
+  getReview(reviewId: number): Promise<Review>
+  getReviewDiff(reviewId: number): Promise<RepoDiff[]>
+  /** Checks GitHub (or origin) for new commits and the PR's state, without changing the worktree. */
+  refreshReview(reviewId: number): Promise<ReviewSummary>
+  /** Moves the review's worktree to the latest commits. */
+  pullReview(reviewId: number): Promise<Review>
+  /** Deletes the review's worktree; the PR itself isn't touched. */
+  removeReview(reviewId: number): Promise<void>
+  /** The GitHub PR threads of a diff (`ticket:<id>` or `review:<id>`), one entry per repo with a PR. With `markSeen`, comments after now won't count as new next time. */
+  getThreads(subject: string, markSeen: boolean): Promise<RepoThreads[]>
+  /** Adds a comment to your pending review: a draft only you see until you submit. */
+  addReviewThread(subject: string, repo: string, thread: NewThread): Promise<void>
+  /** Replies to a thread: a draft when you have a pending review, otherwise posted straight away. */
+  replyToThread(subject: string, repo: string, threadId: string, body: string): Promise<void>
+  editReviewComment(subject: string, repo: string, commentId: string, body: string): Promise<void>
+  deleteReviewComment(subject: string, repo: string, commentId: string): Promise<void>
+  resolveThread(subject: string, repo: string, threadId: string, resolved: boolean): Promise<void>
+  /** Submits your pending review with a summary as Comment, Approve or Request changes. */
+  submitReview(subject: string, repo: string, event: ReviewEvent, body: string): Promise<void>
+  /** A comment on the PR's conversation, posted straight away. */
+  addPrComment(subject: string, repo: string, body: string): Promise<void>
+  /** A repo's code navigation settings: on or off, which language server, and what runs before indexing. */
+  getNavSettings(repoId: number): Promise<NavSettings>
+  saveNavSettings(repoId: number, settings: Partial<NavSettings>): Promise<NavSettings>
+  /** The language server's state for a diff's repo, without starting it. */
+  navStatus(subject: string, repo: string): Promise<NavStatus>
+  /** Starts the repo's language server for the diff's worktree if it isn't running. */
+  navStart(subject: string, repo: string): Promise<NavStatus>
+  /** Installs the repo's language server in its runtime (npm, or Phpactor's phar). Only on your click. */
+  navInstall(subject: string, repo: string): Promise<void>
+  /** Where the symbol at a position is defined. Lines and columns count from 1, as Monaco's do. */
+  navDefinition(subject: string, repo: string, path: string, line: number, column: number): Promise<NavLocation[]>
+  navReferences(subject: string, repo: string, path: string, line: number, column: number): Promise<NavLocation[]>
+  /** The type and docblock at a position, as Markdown. */
+  navHover(subject: string, repo: string, path: string, line: number, column: number): Promise<string | null>
+  navDocumentSymbols(subject: string, repo: string, path: string): Promise<NavSymbol[]>
+  navWorkspaceSymbols(subject: string, repo: string, query: string): Promise<NavWorkspaceSymbol[]>
+  /** Every tracked file in the diff's worktree, for Go to file. */
+  navFiles(subject: string, repo: string): Promise<string[]>
+  /** A file in the worktree (or in the main checkout's vendor, when the server reads that), for the file view. */
+  navReadFile(subject: string, repo: string, path: string): Promise<{ text: string; language: string }>
+  /**
+   * Where a name appears in the worktree's tracked files (vendor left out): the fallback when no server can answer.
+   * `definition` finds only where it's declared (function, class, const and the like).
+   */
+  navTextSearch(subject: string, repo: string, word: string, mode?: 'word' | 'definition'): Promise<NavTextMatch[]>
+  /** Both sides of one changed file: at the merge base (under `oldPath` for a rename) and on the branch. */
+  getDiffFile(subject: string, repo: string, path: string, oldPath: string | null): Promise<DiffFileContents>
+  /** Marks a file viewed as it is at `blob`, or clears the mark. */
+  setDiffViewed(subject: string, repo: string, path: string, blob: string, viewed: boolean): Promise<void>
   createTicket(projectId: number, title: string, description: string): Promise<Ticket>
   startTicket(ticketId: number): Promise<void>
   approvePlan(ticketId: number): Promise<void>
@@ -333,6 +391,37 @@ export const API_METHODS = [
   'getTicket',
   'getTicketOutputs',
   'getTicketDiff',
+  'getDiffFile',
+  'setDiffViewed',
+  'getNavSettings',
+  'saveNavSettings',
+  'navStatus',
+  'navStart',
+  'navInstall',
+  'navDefinition',
+  'navReferences',
+  'navHover',
+  'navDocumentSymbols',
+  'navWorkspaceSymbols',
+  'navFiles',
+  'navReadFile',
+  'navTextSearch',
+  'listReviewRequests',
+  'listReviews',
+  'startReview',
+  'getReview',
+  'getReviewDiff',
+  'refreshReview',
+  'pullReview',
+  'removeReview',
+  'getThreads',
+  'addReviewThread',
+  'replyToThread',
+  'editReviewComment',
+  'deleteReviewComment',
+  'resolveThread',
+  'submitReview',
+  'addPrComment',
   'createTicket',
   'startTicket',
   'approvePlan',
@@ -440,6 +529,8 @@ export type EregionEvent = { type: 'projects-changed' } | { type: 'project-chang
   | { type: 'linear-changed' }
   | { type: 'github-changed' }
   | { type: 'forge-changed'; projectId: number }
+  | { type: 'reviews-changed'; projectId: number }
+  | { type: 'nav-changed' }
   | { type: 'notice'; title: string; body: string }
 
 export interface EregionBridge extends EregionApi {

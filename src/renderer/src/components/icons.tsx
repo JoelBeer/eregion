@@ -14,6 +14,7 @@ function Icon({ shapes, size = 18 }: { shapes: Shape[]; size?: number }): ReactE
 
 const SHAPES = {
   board: [['rect', { x: 3, y: 4, width: 5, height: 16, rx: 1.5 }], ['rect', { x: 10, y: 4, width: 5, height: 11, rx: 1.5 }], ['rect', { x: 17, y: 4, width: 4, height: 7, rx: 1.5 }]],
+  reviews: [['circle', { cx: 11, cy: 11, r: 6 }], ['path', { d: 'M15.5 15.5L20 20M8.5 11h5' }]],
   crew: [['rect', { x: 5, y: 7, width: 14, height: 12, rx: 4 }], ['path', { d: 'M12 3v4' }], ['circle', { cx: 9.5, cy: 13, r: 1 }], ['circle', { cx: 14.5, cy: 13, r: 1 }]],
   forge: [['path', { d: 'M12 3c1 4 6 6 6 11a6 6 0 0 1-12 0c0-3 2-5 3-7 1 2 2 3 3 3 1-2 0-5 0-7z' }]],
   pipeline: [['circle', { cx: 5, cy: 12, r: 2 }], ['circle', { cx: 12, cy: 12, r: 2 }], ['circle', { cx: 19, cy: 12, r: 2 }], ['path', { d: 'M7 12h3M14 12h3' }]],

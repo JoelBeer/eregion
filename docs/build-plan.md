@@ -26,6 +26,7 @@ https://claude.ai/artifact/4G6q5KWFx7XnjbrH2q3WoR.
 - Commit messages: each repo has a commit setting, by default following its commitlint config (commitlint.config.*, .commitlintrc*, or package.json's "commitlint"). A conventional config means every commit and PR title is "<type>(PP-123): <summary>" with the config's types, since a commit-msg hook and CI tools like Danger lint them: the builder gives each pass's subject under "## Commit" in build-notes.md and Eregion checks it before committing (one fix request, as for any output), Watch CI's fixes are "fix(PP-123): fix <check> (ci attempt n)", and the PR stage's titles are checked the same way. Repos without such a config keep "PP-123: <title> (build pass 1)".
 - Intelligent review: an opt-in stage, added from its template (not in the default pipeline), that tells the PR reviewer where to focus. It's read-only, reads the ticket's diff, ranks the changes by impact and checks the core logic, writing reviewer-notes.md with a `## <repo>` section each (Start here, Worth a second look, Safe to skim). It never fails, so it never sends the ticket back: concerns go in the notes. The PR stage puts each repo's section in that PR's description under "## Reviewer notes", right after the Summary, when a stage before it writes the notes. There's at most one, and it must come before Pull requests. Notes aren't refreshed after Watch CI fixes.
 - Complete: a ticket in Watch CI can be finished by hand, for when Eregion doesn't see a merge (a ticket stopped with CI needs you isn't polled, so a merge after that goes unnoticed). It stops any running fix, tears down the environment and frees the slot, marks the ticket done and moves it to the tracker's mapped done state, exactly as a merge would. PRs and the branch are left as they are.
+- Code navigation uses Intelephense (free tier) by default, chosen by a test on PerchPeek's api repo (see plans/3-code-navigation.md): 16 s to index and right on services, facades, the container, relations (through the Laravel Idea helpers) and usages, where Phpactor hadn't finished indexing after 15 minutes. Servers start on the first go to definition, at most 2 run at once (about 1.6 GB each), and a worktree without vendor/ reads the main checkout's.
 - Native modules: better-sqlite3 only. Version 13 ships N-API prebuilds for every platform, so the same binary runs in Node (tests) and Electron, with no rebuild and no C++ build tools.
 
 ## Phases
@@ -49,6 +50,14 @@ https://claude.ai/artifact/4G6q5KWFx7XnjbrH2q3WoR.
 - [x] 6. Integrations (proven end to end on Word Magic: WM-1 went from Linear through PR #2 to merged and Done)
 - [x] 7. Crew, Forge, Costs, Settings, voice (left for later: per-stage skill modes such as "always run" and "ask me first", allowing single tools of an MCP server, and MCP choices for Cursor runs)
 - [x] 8. Polish and run instructions (the window, icon and launcher; pipeline history; README and MIT licence. Still to do: make the repo public, and installers)
+
+## Reviewing code in Eregion (planned)
+
+Turning the Diff tab into a place to review any code, yours or a colleague's, with PhpStorm-style click-through. Three plans, built in order, each after it's reviewed:
+
+- [x] 1. [A better diff viewer](plans/1-diff-viewer.md): Monaco inline diff, file tree, viewed marks, keyboard. (Built; the Screen specs entry is drafted in the plan.)
+- [x] 2. [Reviewing other people's PRs](plans/2-pr-reviews.md): a worktree for any PR or branch, GitHub comment threads both ways, submitting reviews. (Built without the optional Start environment; the Screen specs entry is drafted in the plan. Posting to GitHub not yet tried on a real PR.)
+- [x] 3. [Following the code](plans/3-code-navigation.md): go to definition, find usages and back/forward through a language server, after a go/no-go test on a Laravel repo. (Step 0 chose Intelephense's free tier; TypeScript not done; the Screen specs entry is drafted in the plan.)
 
 ## Polish list (phase 8)
 

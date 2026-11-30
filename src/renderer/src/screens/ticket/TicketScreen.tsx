@@ -1,11 +1,14 @@
 import { usageLimitMessage } from '@shared/agent'
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { noCostLabel } from '@shared/connectors'
+import { ticketSubject } from '@shared/diffReview'
 import { SOURCE_NAMES } from '@shared/sources'
 import { isGenericStage, sendBackTarget, type StageConfig } from '@shared/pipeline'
 import { useConnectors } from '../../agents'
 import type { CrewMember, RunSummary } from '@shared/runs'
 import type { RepoDiff, TicketDetail, TicketOutputs } from '@shared/ticketDetail'
+import { DiffView } from '../../components/diff/DiffView'
+import { ConversationPanel, useThreads } from '../../components/diff/threads'
 import { Markdown } from '../../components/Markdown'
 import { SessionPanel, useRun } from '../../components/SessionPanel'
 import { Stepper, StatusPill, type Step } from '../../components/ui'
@@ -187,64 +190,39 @@ function OutputsTab({ ticketId, outputs }: { ticketId: number; outputs: TicketOu
   )
 }
 
-function patchLineColor(line: string): string {
-  if (/^(diff --git|index |--- |\+\+\+ |new file mode|deleted file mode)/.test(line)) return 'var(--ink-300, #8FA6B2)'
-  if (line.startsWith('@@')) return 'var(--aqua-400)'
-  if (line.startsWith('+')) return 'var(--term-add, #9FE8D8)'
-  if (line.startsWith('-')) return 'var(--term-del, #FFB4A8)'
-  return 'var(--term-text, #D6ECEF)'
-}
-
 function DiffTab({ ticketId }: { ticketId: number }): ReactElement {
   const [diffs, setDiffs] = useState<RepoDiff[]>()
-  const [open, setOpen] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const threads = useThreads(ticketSubject(ticketId))
+  const [openFile, setOpenFile] = useState<{ repo: string; path: string; at: number } | null>(null)
+  // The conversation starts hidden on narrow windows, where it would squeeze the code.
+  const [showConversation, setShowConversation] = useState(() => window.innerWidth >= 1280)
   useEffect(() => {
-    void window.eregion.getTicketDiff(ticketId).then(setDiffs)
+    window.eregion.getTicketDiff(ticketId).then(setDiffs, (caught: Error) => setError(caught.message))
   }, [ticketId])
+  if (error) return <span className="error-text">{error}</span>
   if (!diffs) return <span className="muted">Loading…</span>
   if (diffs.length === 0) return <span className="muted">No repo is marked as changing yet.</span>
+  // The PRs' threads show once the ticket has GitHub PRs.
+  const hasPrs = threads.byRepo.size > 0
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      {diffs.map((repo) => (
-        <section key={repo.repo} className="panel" aria-label={`${repo.repo} diff`}>
-          <div style={{ display: 'flex', gap: 10, alignItems: 'baseline' }}>
-            <h2 style={{ fontSize: 16 }}>{repo.repo}</h2>
-            <span className="mono muted">
-              {repo.base} … {repo.branch}
-            </span>
-            <div style={{ flex: 1 }} />
-            {repo.files.length > 0 && <OpenInEditor ticketId={ticketId} repos={[repo.repo]} changes />}
-          </div>
-          {repo.error && <span className="error-text">{repo.error}</span>}
-          {!repo.error && repo.files.length === 0 && <span className="muted">No changes on the branch yet.</span>}
-          {repo.files.map((file) => (
-            <div key={file.path} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-                <button type="button" onClick={() => setOpen(open === `${repo.repo}/${file.path}` ? null : `${repo.repo}/${file.path}`)} style={{ display: 'flex', gap: 10, alignItems: 'center', background: 'none', border: 'none', padding: 0, cursor: 'pointer', font: 'inherit', textAlign: 'left' }}>
-                  <span className="mono">{file.path}</span>
-                  <span className="mono" style={{ color: 'var(--primary-700)' }}>+{file.additions}</span>
-                  <span className="mono" style={{ color: 'var(--red-700, #B42318)' }}>−{file.deletions}</span>
-                  {file.fixes.map((fix) => (
-                    <span key={fix.issueId} style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 999, background: 'var(--aqua-50)', color: '#2F6F8F' }}>
-                      Fixes review issue · {fix.severity === 'medium' ? 'MED' : fix.severity.toUpperCase()}
-                    </span>
-                  ))}
-                </button>
-                {!/^deleted file mode/m.test(file.patch) && <OpenFileButton ticketId={ticketId} repo={repo.repo} file={file.path} />}
-              </div>
-              {open === `${repo.repo}/${file.path}` && (
-                <pre className="mono" style={{ margin: 0, padding: '12px 14px', background: 'var(--forge-900)', borderRadius: 10, overflowX: 'auto', fontSize: 12.5, lineHeight: 1.5 }}>
-                  {file.patch.split('\n').map((line, index) => (
-                    <div key={index} style={{ color: patchLineColor(line) }}>
-                      {line || ' '}
-                    </div>
-                  ))}
-                </pre>
-              )}
-            </div>
-          ))}
-        </section>
-      ))}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      {hasPrs && (
+        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+          <button type="button" className="er-btn er-btn-sm er-btn-ghost" onClick={() => setShowConversation(!showConversation)} aria-pressed={showConversation}>
+            {showConversation ? 'Hide PR conversation' : 'Show PR conversation'}
+          </button>
+        </div>
+      )}
+      <DiffView
+        subject={ticketSubject(ticketId)}
+        repos={diffs}
+        repoActions={(repo) => <OpenInEditor ticketId={ticketId} repos={[repo.repo]} changes />}
+        fileActions={(repo, file) => (file.status === 'deleted' ? null : <OpenFileButton ticketId={ticketId} repo={repo} file={file.path} />)}
+        threads={hasPrs ? threads : undefined}
+        aside={hasPrs && showConversation ? <ConversationPanel model={threads} showDescription={false} onOpenThread={(repo, path) => setOpenFile({ repo, path, at: Date.now() })} /> : undefined}
+        openFile={openFile}
+      />
     </div>
   )
 }

@@ -1,0 +1,46 @@
+/* Added and deleted files, shown whole: the same tints as the diff editor's added and removed lines. */
+.er-whole-added {
+  background: color-mix(in srgb, var(--term-add, #9fe8d8) 12%, transparent);
+}
+.er-whole-deleted {
+  background: color-mix(in srgb, var(--term-del, #ffb4a8) 12%, transparent);
+}
+.er-whole-added-gutter {
+  border-left: 3px solid color-mix(in srgb, var(--term-add, #9fe8d8) 60%, transparent);
+}
+.er-whole-deleted-gutter {
+  border-left: 3px solid color-mix(in srgb, var(--term-del, #ffb4a8) 60%, transparent);
+}
+
+/* Comment threads drawn between lines of code. */
+.er-zone-content {
+  box-sizing: border-box;
+  max-width: 880px;
+  padding: 6px 24px 10px 8px;
+  white-space: normal;
+  line-height: 1.45;
+  font-family: var(--font-sans, "IBM Plex Sans", system-ui, sans-serif);
+  font-size: 13px;
+  color: var(--ink-900, #12263a);
+  cursor: auto;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* The + in the margin on a line you can comment on. */
+.er-comment-add {
+  cursor: pointer;
+}
+.er-comment-add::before {
+  content: "+";
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin: 1px 0 0 2px;
+  border-radius: 4px;
+  background: var(--primary-600, #0b6594);
+  color: #ffffff;
+  font: 600 14px/1 var(--font-sans, "IBM Plex Sans", system-ui, sans-serif);
+}

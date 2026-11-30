@@ -105,6 +105,17 @@ describe.skipIf(process.platform === 'win32')('ticket outputs and diff', () => {
     const [diff] = await api.getTicketDiff(ticket.id)
     expect(diff.files.map((file) => file.path)).toEqual(['HINTS.md'])
     expect(diff.files[0].fixes).toEqual([{ issueId: 'r1-1', severity: 'high' }])
+    expect(diff.files[0]).toMatchObject({ status: 'added', viewed: 'no', generated: false, note: null })
+
+    const subject = `ticket:${ticket.id}`
+    expect(await api.getDiffFile(subject, 'app', 'HINTS.md', null)).toEqual({ original: null, modified: 'First letter.\n', language: 'markdown', tooLarge: false, binary: false })
+    await api.setDiffViewed(subject, 'app', 'HINTS.md', diff.files[0].blob, true)
+    expect((await api.getTicketDiff(ticket.id))[0].files[0].viewed).toBe('yes')
+    await api.setDiffViewed(subject, 'app', 'HINTS.md', 'an older blob', true)
+    expect((await api.getTicketDiff(ticket.id))[0].files[0].viewed).toBe('changed')
+    await api.setDiffViewed(subject, 'app', 'HINTS.md', diff.files[0].blob, false)
+    expect((await api.getTicketDiff(ticket.id))[0].files[0].viewed).toBe('no')
+    await expect(api.getDiffFile(subject, 'web', 'HINTS.md', null)).rejects.toThrow("web isn't one of this diff's repos")
 
     await api.discardTicket(ticket.id)
     await backend.shutdown()

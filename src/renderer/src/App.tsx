@@ -8,6 +8,8 @@ import { Projects } from './screens/Projects'
 import { Board } from './screens/Board'
 import { Costs } from './screens/Costs'
 import { Forge } from './screens/Forge'
+import { Reviews } from './screens/reviews/Reviews'
+import { ReviewScreen } from './screens/reviews/ReviewScreen'
 import { CrewScreen } from './screens/crew/Crew'
 import { Settings } from './screens/settings/Settings'
 import { ProjectSetup } from './screens/setup/ProjectSetup'
@@ -26,7 +28,7 @@ function readCurrentProject(): number | null {
 }
 
 function projectIdOf(route: Route): number | null {
-  return route.name === 'setup' || route.name === 'board' || route.name === 'ticket' || route.name === 'costs' || route.name === 'forge' ? route.projectId : null
+  return route.name === 'setup' || route.name === 'board' || route.name === 'ticket' || route.name === 'costs' || route.name === 'forge' || route.name === 'reviews' || route.name === 'review' ? route.projectId : null
 }
 
 function activeNav(route: Route): NavId | null {
@@ -43,6 +45,9 @@ function activeNav(route: Route): NavId | null {
       return 'settings'
     case 'costs':
       return 'costs'
+    case 'reviews':
+    case 'review':
+      return 'reviews'
     case 'forge':
       return 'forge'
     case 'crew':
@@ -113,6 +118,12 @@ export function App(): ReactElement {
       break
     case 'costs':
       screen = <Costs key={route.projectId} projectId={route.projectId} />
+      break
+    case 'reviews':
+      screen = <Reviews key={route.projectId} projectId={route.projectId} />
+      break
+    case 'review':
+      screen = <ReviewScreen key={route.reviewId} projectId={route.projectId} reviewId={route.reviewId} />
       break
     case 'forge':
       screen = <Forge key={route.projectId} projectId={route.projectId} chatId={route.chatId} />
