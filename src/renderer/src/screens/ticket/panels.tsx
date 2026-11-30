@@ -6,8 +6,7 @@ import type { CrewMember } from '@shared/runs'
 import type { TicketOutputs } from '@shared/ticketDetail'
 import type { Ticket } from '@shared/tickets'
 import { ServiceRows, StepRows } from '../../components/EnvironmentView'
-import { Markdown } from '../../components/Markdown'
-import { Chip, StatusPill } from '../../components/ui'
+import { StatusPill } from '../../components/ui'
 import { useAction, useQuery } from '../../hooks'
 import { href } from '../../router'
 
@@ -20,82 +19,6 @@ const SEVERITY_STYLE: Record<string, { background: string; color: string; label:
 export function Severity({ severity }: { severity: string }): ReactElement {
   const style = SEVERITY_STYLE[severity] ?? SEVERITY_STYLE.low
   return <span style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 999, background: style.background, color: style.color, flex: 'none' }}>{style.label}</span>
-}
-
-/** The live plan.md (and spec.md, when the pipeline writes one) beside the Plan conversation, with approval gated on open questions and a valid spec. */
-export function PlanPanel({ ticket, outputs, builder, nextStage }: { ticket: Ticket; outputs: TicketOutputs | undefined; builder: CrewMember | undefined; nextStage: StageConfig | null }): ReactElement {
-  const approve = useAction(() => window.eregion.approvePlan(ticket.id))
-  const plan = outputs?.plan
-  const spec = outputs?.spec
-  const open = plan?.parsed.questions.filter((question) => !question.answered).length ?? 0
-  const changing = plan?.parsed.repos.filter((repo) => repo.changes).map((repo) => repo.name) ?? []
-  const waiting = ticket.status === 'needs_you' && (ticket.waitingFor === 'approval' || ticket.waitingFor === 'answers')
-  return (
-    <section aria-label="plan.md" className="panel">
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-        <h2 className="mono" style={{ fontSize: 15 }}>
-          plan.md
-        </h2>
-        <span className="muted" style={{ fontSize: 12 }}>
-          {plan ? 'Draft · updates live' : 'Not written yet'}
-        </span>
-      </div>
-      {plan && (
-        <>
-          {plan.parsed.repos.length > 0 && (
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-              <span className="label">Affected repos</span>
-              {plan.parsed.repos.map((repo) => (
-                <Chip key={repo.name} tone={repo.changes ? 'teal' : 'neutral'}>
-                  {repo.name} · {repo.changes ? 'changes' : 'none'}
-                </Chip>
-              ))}
-            </div>
-          )}
-          {plan.parsed.questions.length > 0 && (
-            <div>
-              <span className="label">
-                Open questions · {open} of {plan.parsed.questions.length}
-              </span>
-            </div>
-          )}
-          <Markdown source={plan.markdown} />
-        </>
-      )}
-      {spec && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, borderTop: '1px solid var(--border-200, #d5dce6)', paddingTop: 14 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <h2 className="mono" style={{ fontSize: 15 }}>
-              spec.md
-            </h2>
-            <span className="muted" style={{ fontSize: 12 }}>
-              {spec.parsed.behaviours.length} {spec.parsed.behaviours.length === 1 ? 'behaviour' : 'behaviours'} Review checks one by one
-            </span>
-          </div>
-          <Markdown source={spec.markdown} />
-        </div>
-      )}
-      {plan && plan.blockers.length > 0 && (
-        <ul className="error-text" style={{ margin: 0, paddingLeft: 18 }}>
-          {plan.blockers.map((blocker) => (
-            <li key={blocker}>{blocker}</li>
-          ))}
-        </ul>
-      )}
-      {plan && plan.blockers.length === 0 && nextStage && (
-        <span className="muted" style={{ fontSize: 13 }}>
-          Approving hands this ticket to {builder?.name ?? 'the builder'} for {nextStage.name}, creates worktrees for {changing.join(' and ')} and runs setup.
-        </span>
-      )}
-      <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-        <button type="button" className="er-btn er-btn-primary" disabled={!waiting || !plan || plan.blockers.length > 0 || approve.pending} onClick={() => void approve.run()}>
-          {`Approve plan${spec ? ' and spec' : ''}${nextStage ? ` and start ${nextStage.name}` : ''}`}
-        </button>
-        {open > 0 && <span className="muted">Answer the open {open === 1 ? 'question' : 'questions'} to enable approval.</span>}
-      </div>
-      {approve.error && <span className="error-text">{approve.error}</span>}
-    </section>
-  )
 }
 
 /** After a stage's verdict passes (the AI review, say): check it yourself, then approve or send it back. */

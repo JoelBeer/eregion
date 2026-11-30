@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactElement, type ReactNode } from '
 import { noCostLabel } from '@shared/connectors'
 import { ticketSubject } from '@shared/diffReview'
 import { SOURCE_NAMES } from '@shared/sources'
-import { isGenericStage, sendBackTarget, type StageConfig } from '@shared/pipeline'
+import { isGenericStage, sendBackTarget, writesSpec, type StageConfig } from '@shared/pipeline'
 import { useConnectors } from '../../agents'
 import type { CrewMember, RunSummary } from '@shared/runs'
 import type { RepoDiff, TicketDetail, TicketOutputs } from '@shared/ticketDetail'
@@ -18,7 +18,9 @@ import { Stepper, StatusPill, type Step } from '../../components/ui'
 import { useAction } from '../../hooks'
 import { href, navigate, type TicketTab } from '../../router'
 import { useCrew } from '../Board'
-import { EnvironmentPanel, OpenFileButton, PlanPanel, ReviewDecision, Severity, StopBanner } from './panels'
+import { SkimToggle } from '../../skim'
+import { EnvironmentPanel, OpenFileButton, ReviewDecision, Severity, StopBanner } from './panels'
+import { PlanFlow } from './PlanFlow'
 import { CiPanel, DoneSummary, LinearDetails, PrPanel, usePrs } from './shipping'
 
 function crewForStage(stage: StageConfig | undefined, crew: CrewMember[]): CrewMember | undefined {
@@ -100,6 +102,7 @@ function OutputFile({ name, badge, children }: { name: string; badge?: ReactNode
 function OutputsTab({ ticketId, outputs }: { ticketId: number; outputs: TicketOutputs | undefined }): ReactElement {
   if (!outputs) return <span className="muted">Loading…</span>
   const review = outputs.review?.review
+  const hasWriting = Boolean(outputs.plan || outputs.spec || outputs.buildNotes || outputs.reviewerNotes || outputs.buildLog)
   const files = [
     outputs.plan && (
       <OutputFile key="plan" name="plan.md">
@@ -183,6 +186,11 @@ function OutputsTab({ ticketId, outputs }: { ticketId: number; outputs: TicketOu
   ].filter(Boolean)
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {hasWriting && (
+        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+          <SkimToggle />
+        </div>
+      )}
       {files.length ? files : <span className="muted">No output files yet.</span>}
       {outputs.history.length > 0 && (
         <span className="muted" style={{ fontSize: 13 }}>
@@ -357,6 +365,16 @@ export function TicketScreen({ projectId, ticketId, tab, thread = null }: { proj
   const carryOnHint = resumesStage ? `Enter carries on ${viewedCrew?.name ?? 'the agent'}'s conversation in ${stage?.name}` : `Enter asks ${viewedCrew?.name ?? 'the agent'} about this work (read-only)`
   const nextStage = currentIndex >= 0 ? (stages[currentIndex + 1] ?? null) : null
   const builder = crewForStage(nextStage ?? undefined, crew)
+  const session = (ticket.stage !== 'done' || runId !== null) && (
+    <SessionPanel
+      crew={viewedCrew}
+      view={view}
+      onSend={canCarryOn ? (text, dictated) => window.eregion.continueTicketConversation(ticketId, text, dictated) : undefined}
+      sendHint={carryOnHint}
+      stageLabel={`${viewedStage?.name ?? 'Stage'} · ${ticket.key}`}
+      placeholder={<span>Nothing has run yet.</span>}
+    />
+  )
   const tabs: { id: TicketTab; label: string }[] = [
     { id: 'conversation', label: 'Conversation' },
     { id: 'outputs', label: 'Outputs' },
@@ -477,17 +495,20 @@ export function TicketScreen({ projectId, ticketId, tab, thread = null }: { proj
                   })}
                 </div>
               )}
-              {(ticket.stage !== 'done' || runId !== null) && (
-                <SessionPanel
-                  crew={viewedCrew}
-                  view={view}
-                  onSend={canCarryOn ? (text, dictated) => window.eregion.continueTicketConversation(ticketId, text, dictated) : undefined}
-                  sendHint={carryOnHint}
-                  stageLabel={`${viewedStage?.name ?? 'Stage'} · ${ticket.key}`}
-                  placeholder={<span>Nothing has run yet.</span>}
+              {stage?.kind === 'plan' ? (
+                <PlanFlow
+                  ticket={ticket}
+                  outputs={outputs}
+                  planner={crewForStage(stage, crew)}
+                  builder={builder}
+                  nextStage={nextStage}
+                  wantsSpec={writesSpec(detail.stages)}
+                  conversation={session}
+                  onChange={(text, dictated) => window.eregion.continueTicketConversation(ticketId, text, dictated)}
                 />
+              ) : (
+                session
               )}
-              {stage?.kind === 'plan' && <PlanPanel ticket={ticket} outputs={outputs} builder={builder} nextStage={nextStage} />}
               {stage?.kind === 'pr' && <PrPanel ticket={ticket} prs={prs} descriptions={outputs?.prDescriptions ?? {}} nextStage={nextStage} sendBackTo={sendBackTarget(stages, stage.id) ?? null} />}
               {stage?.kind === 'ci' && <CiPanel ticket={ticket} prs={prs} stage={stage} sendBackTo={sendBackTarget(stages, stage.id) ?? null} />}
               {ticket.waitingFor === 'manual-review' && stage && <ReviewDecision ticket={ticket} outputs={outputs} stage={stage} sendBackTo={sendBackTarget(stages, stage.id) ?? null} nextStage={nextStage} />}

@@ -331,6 +331,72 @@ h3 {
   }
 }
 
+/* Skim reading: the start of each word in bold. Its switch sits small at the top of anything long to read. */
+.er-skim {
+  font-weight: 700;
+}
+.er-skim-toggle .er-switch {
+  min-height: 28px;
+  font-size: 13px;
+  color: inherit;
+}
+
+/* The Plan stage's own steps: one job on screen at a time. Each step is a button, so you can go back. */
+.er-plan-steps button.er-step {
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.er-plan-steps button.er-step:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.er-plan-steps button.er-step:focus-visible {
+  outline: 2px solid var(--primary-600, #0b6594);
+  outline-offset: 2px;
+}
+.er-plan-read {
+  max-width: 72ch;
+  font-size: 15px;
+}
+.er-plan-read > div {
+  font-size: 15px !important;
+  line-height: 1.7 !important;
+  gap: 14px !important;
+}
+.er-plan-read li + li {
+  margin-top: 6px;
+}
+.er-plan-dots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.er-plan-dots button {
+  font: inherit;
+  font-size: 12.5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-200, #d5dce6);
+  background: var(--surface-0, #ffffff);
+  color: var(--ink-600, #4d5b6e);
+  cursor: pointer;
+}
+.er-plan-dots button[aria-current='true'] {
+  background: var(--primary-50, #e4f1f8);
+  border-color: var(--primary-600, #0b6594);
+  color: var(--chip-text, #08405e);
+  font-weight: 600;
+}
+.er-plan-dots button.seen:not([aria-current='true'])::before {
+  content: '✓ ';
+}
+.er-mic-plain {
+  width: 40px;
+  height: 40px;
+  flex: none;
+}
+
 /* An output file on the ticket's Outputs tab: its name row opens and closes it. */
 .er-output-head {
   display: flex;

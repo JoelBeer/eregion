@@ -5,6 +5,7 @@ import { agentName, useConnectors } from '../agents'
 import type { CrewMember, RunView } from '@shared/runs'
 import { NavIcon } from './icons'
 import { Markdown } from './Markdown'
+import { SkimToggle } from '../skim'
 import { useTheme } from '../theme'
 import { CrewAvatar } from './RobotAvatar'
 import { Chip } from './ui'
@@ -325,6 +326,9 @@ export function SessionPanel({ crew, view, stageLabel, path, placeholder, minHei
         <span className="er-chat-dim">{[crew ? agentName(connectors, crew.adapter) : null, view?.run.model ?? crew?.model].filter(Boolean).join(' · ')}</span>
         <Chip tone="info">{stageLabel}</Chip>
         {path && <span className="er-chat-path">{path}</span>}
+        <span style={{ marginLeft: path ? 0 : 'auto' }}>
+          <SkimToggle />
+        </span>
       </div>
       <div ref={body} className="er-chat-body" style={{ minHeight, maxHeight: 640, overflowY: 'auto' }}>
         {events.length > 0 ? renderBlocks(blocks, liveCall) : placeholder}

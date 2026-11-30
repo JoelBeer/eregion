@@ -6,6 +6,7 @@ import './theme.css'
 import './app.css'
 import { App } from './App'
 import { QuietProvider } from './quiet'
+import { SkimProvider } from './skim'
 import { VoiceProvider } from './voice/voice'
 import { createHttpBridge } from './dev/httpBridge'
 import { initTheme } from './theme'
@@ -19,9 +20,11 @@ initTheme()
 createRoot(document.getElementById('root') as HTMLElement).render(
   <StrictMode>
     <QuietProvider>
-      <VoiceProvider>
-        <App />
-      </VoiceProvider>
+      <SkimProvider>
+        <VoiceProvider>
+          <App />
+        </VoiceProvider>
+      </SkimProvider>
     </QuietProvider>
   </StrictMode>
 )

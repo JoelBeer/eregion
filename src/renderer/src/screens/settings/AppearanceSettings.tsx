@@ -1,4 +1,7 @@
 import type { ReactElement } from 'react'
+import { Markdown } from '../../components/Markdown'
+import { Switch } from '../../components/ui'
+import { useSkim } from '../../skim'
 import { useThemeChoice, type ThemeChoice } from '../../theme'
 
 const CHOICES: { id: ThemeChoice; label: string; detail: string }[] = [
@@ -7,9 +10,37 @@ const CHOICES: { id: ThemeChoice; label: string; detail: string }[] = [
   { id: 'system', label: 'Match the system', detail: "Light or Dark, following your computer's setting as it changes." }
 ]
 
-/** The app's theme: Light, Dark, or following the system. Code views stay dark in both. */
+/** How the app looks and reads: the theme (Light, Dark, or following the system; code views stay dark in both) and skim reading. */
 export function AppearanceSettings(): ReactElement {
   const [choice, setChoice] = useThemeChoice()
+  return (
+    <>
+      <ThemeSection choice={choice} setChoice={setChoice} />
+      <ReadingSection />
+    </>
+  )
+}
+
+const SAMPLE = 'Skim reading sets the start of every word in bold. Your eye hops from one bold start to the next, and your head fills in the rest, so a long plan or a long answer is quicker to get through.'
+
+/** Skim reading: on or off, with a sample that shows what it does. */
+function ReadingSection(): ReactElement {
+  const { on, setOn } = useSkim()
+  return (
+    <section className="panel" aria-label="Reading" style={{ gap: 12 }}>
+      <h2 style={{ fontSize: 17 }}>Reading</h2>
+      <Switch label="Skim reading" checked={on} onChange={setOn} />
+      <div style={{ maxWidth: '72ch', padding: '12px 14px', borderRadius: 10, background: 'var(--surface-25, #F7F8FB)' }}>
+        <Markdown source={SAMPLE} skim={on} />
+      </div>
+      <span className="muted" style={{ fontSize: 13 }}>
+        It applies wherever Eregion shows writing: what agents say, plan.md, spec.md, the other output files, ticket descriptions and PR comments. Code is left as it is. The same switch sits at the top of the conversation, the plan and the Outputs tab.
+      </span>
+    </section>
+  )
+}
+
+function ThemeSection({ choice, setChoice }: { choice: ThemeChoice; setChoice: (value: ThemeChoice) => void }): ReactElement {
   return (
     <section className="panel" aria-label="Theme" style={{ gap: 12 }}>
       <h2 style={{ fontSize: 17 }}>Theme</h2>

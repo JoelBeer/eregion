@@ -1,7 +1,12 @@
 import type { ReactElement, ReactNode } from 'react'
+import { skim, useSkim } from '../skim'
 
-/** Inline code, bold, italics and links inside a line. Links open in the browser. */
-function inline(text: string): ReactNode[] {
+/**
+ * Inline code, bold, italics and links inside a line. Links open in the browser.
+ * With skim reading on, the start of each word is bold; code is left as it is, and so is text that's bold already.
+ */
+function inline(text: string, skimming = false): ReactNode[] {
+  const words = (value: string, key: number): ReactNode => (skimming ? skim(value, key) : value)
   return text.split(/(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\([^)\s]+\)|(?<![\w*])\*[^*\s][^*]*\*(?![\w*])|(?<!\w)_[^_\s][^_]*_(?!\w))/g).map((part, index) => {
     if (part.startsWith('`') && part.endsWith('`') && part.length > 1) return <code key={index} className="mono">{part.slice(1, -1)}</code>
     if (part.startsWith('**') && part.endsWith('**')) return <strong key={index}>{part.slice(2, -2)}</strong>
@@ -10,22 +15,25 @@ function inline(text: string): ReactNode[] {
       const url = link[2]
       return /^https?:\/\//.test(url) ? (
         <a key={index} href={url} onClick={(event) => (event.preventDefault(), void window.eregion.openExternal(url))}>
-          {link[1]}
+          {words(link[1], index)}
         </a>
       ) : (
-        link[1]
+        words(link[1], index)
       )
     }
-    if ((part.startsWith('*') && part.endsWith('*') && part.length > 2) || (part.startsWith('_') && part.endsWith('_') && part.length > 2)) return <em key={index}>{part.slice(1, -1)}</em>
-    return part
+    if ((part.startsWith('*') && part.endsWith('*') && part.length > 2) || (part.startsWith('_') && part.endsWith('_') && part.length > 2)) return <em key={index}>{words(part.slice(1, -1), index)}</em>
+    return words(part, index)
   })
 }
 
 /**
  * A small markdown renderer for the files agents write (plan.md, build-notes.md, PR descriptions):
  * headings, lists, checkboxes, code blocks and paragraphs. Text is never rendered as HTML.
+ * Skim reading (the setting, or `skim` to force it either way) sets the start of each word in bold.
  */
-export function Markdown({ source }: { source: string }): ReactElement {
+export function Markdown({ source, skim: forced }: { source: string; skim?: boolean }): ReactElement {
+  const setting = useSkim().on
+  const skimming = forced ?? setting
   const blocks: ReactElement[] = []
   const lines = source.replace(/\r\n/g, '\n').split('\n')
   let index = 0
@@ -67,10 +75,10 @@ export function Markdown({ source }: { source: string }): ReactElement {
                 <span aria-label={check[1] === ' ' ? 'Open' : 'Answered'} style={{ color: check[1] === ' ' ? 'var(--amber-800, #92400E)' : 'var(--primary-600)' }}>
                   {check[1] === ' ' ? '○' : '✓'}
                 </span>
-                <span style={{ textDecoration: check[1] === ' ' ? undefined : 'none' }}>{inline(check[2])}</span>
+                <span style={{ textDecoration: check[1] === ' ' ? undefined : 'none' }}>{inline(check[2], skimming)}</span>
               </span>
             ) : (
-              inline(text)
+              inline(text, skimming)
             )}
           </li>
         )
@@ -84,12 +92,16 @@ export function Markdown({ source }: { source: string }): ReactElement {
       while (index < lines.length && lines[index].trim() && !/^(#{1,3}\s|```|\s*([-*]|\d+[.)])\s)/.test(lines[index])) paragraph.push(lines[index++])
       blocks.push(
         <p key={blocks.length} style={{ margin: 0 }}>
-          {inline(paragraph.join(' '))}
+          {inline(paragraph.join(' '), skimming)}
         </p>
       )
       continue
     }
     index++
   }
-  return <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 14, lineHeight: 1.55 }}>{blocks}</div>
+  return (
+    <div className={skimming ? 'er-skimming' : undefined} style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 14, lineHeight: 1.55 }}>
+      {blocks}
+    </div>
+  )
 }
