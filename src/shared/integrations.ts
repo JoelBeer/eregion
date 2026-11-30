@@ -53,6 +53,8 @@ export interface LinearIssue {
   title: string
   description: string
   url: string
+  /** Linear's priority: 0 no priority, 1 urgent, 2 high, 3 medium, 4 low. */
+  priority: number
   priorityLabel: string
   estimate: number | null
   updatedAt: string

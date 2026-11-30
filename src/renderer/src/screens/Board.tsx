@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactElement } from 'react'
 import type { StageConfig } from '@shared/pipeline'
 import type { CrewMember } from '@shared/runs'
-import type { TicketCard } from '@shared/tickets'
+import { byPriority, type TicketCard } from '@shared/tickets'
 import { BoardCard } from '../components/BoardCard'
 import { CrewAvatar } from '../components/RobotAvatar'
 import { useAction, useQuery } from '../hooks'
@@ -181,7 +181,8 @@ export function Board({ projectId }: { projectId: number }): ReactElement {
       <div style={{ flex: 1, minHeight: 0, overflowX: 'auto', overflowY: 'hidden' }}>
         <div style={{ display: 'grid', gridTemplateColumns: `repeat(${columns.length}, minmax(250px, 1fr))`, gap: 16, minWidth: columns.length * 266, height: '100%' }}>
           {columns.map((column) => {
-            const columnCards = visible.filter((card) => card.ticket.stage === column.id)
+            const inColumn = visible.filter((card) => card.ticket.stage === column.id)
+            const columnCards = column.id === 'backlog' ? byPriority(inColumn, (card) => card.ticket.linear) : inColumn
             const member = crewFor(column.stage)
             return (
               <section key={column.id} aria-label={column.name} style={{ display: 'flex', flexDirection: 'column', gap: 8, minHeight: 0 }}>

@@ -3,7 +3,7 @@ import type { Environment } from './environment'
 import type { PullRequest } from './integrations'
 import { checkIgnored, isGenericStage, stageAccess, type StageConfig } from './pipeline'
 import type { Mood } from './robot'
-import { STOP_LABELS, stageLoops, type Ticket, type TicketCard } from './tickets'
+import { hasPriority, STOP_LABELS, stageLoops, type Ticket, type TicketCard } from './tickets'
 
 export interface CardInputs {
   ticket: Ticket
@@ -129,6 +129,7 @@ export function ticketCard(inputs: CardInputs): TicketCard {
   if (answering && !ticket.stopReason) tags.push(`Back from ${failedStage.name.toLowerCase()} · loop ${failedLoops.failures} of ${failedLoops.allowed}`)
   else if (stage && isGenericStage(stage) && stageAccess(stage) === 'changes' && ticket.loop > 1 && !ticket.stopReason) tags.push(`${stage.name} · pass ${ticket.loop}`)
   if (ticket.stage === 'backlog' && ticket.linear.isNew) tags.push('New')
+  if (ticket.stage === 'backlog' && hasPriority(ticket.linear) && ticket.linear.priority) tags.push(`${ticket.linear.priority} priority`)
   if (ticket.linear.reassigned && ticket.stage !== 'done') tags.push('Reassigned in Linear')
   if (stage?.kind === 'ci' && inputs.prs?.some((pr) => pr.state === 'open' && (!pr.autofix || pr.autofixPausedReason))) tags.push('Autofix off')
 

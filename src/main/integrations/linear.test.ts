@@ -25,6 +25,7 @@ function issue(identifier: string, overrides: Partial<LinearIssue> = {}): Record
     title: `Title ${identifier}`,
     description: `Description ${identifier}`,
     url: `https://linear.app/wm/issue/${identifier}`,
+    priority: 2,
     priorityLabel: 'High',
     estimate: 2,
     updatedAt: '2026-10-19T10:00:00Z',
@@ -147,7 +148,7 @@ describe('Linear through IssueSync', () => {
     expect((await sync.syncProject(project)).imported).toEqual([])
     const [ticket] = tickets.list(project.id)
     expect(ticket).toMatchObject({ key: 'WM-5', linearId: 'id-WM-5', stage: 'backlog', url: 'https://linear.app/wm/issue/WM-5' })
-    expect(ticket.linear).toMatchObject({ isNew: true, priority: 'High', labels: ['Bug'], state: 'Backlog' })
+    expect(ticket.linear).toMatchObject({ isNew: true, priority: 'High', priorityLevel: 2, labels: ['Bug'], state: 'Backlog' })
     expect(notices).toEqual(['WM-5 assigned to you'])
   })
 

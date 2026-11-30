@@ -90,7 +90,7 @@ export class LinearSource implements TicketSource {
       title: issue.title,
       description: issue.description,
       url: issue.url,
-      data: { state: issue.state.name, priority: issue.priorityLabel, estimate: issue.estimate, labels: issue.labels, comments: issue.comments, assignee: issue.assignee?.name ?? null, assigneeId: issue.assignee?.id ?? null },
+      data: { state: issue.state.name, priority: issue.priorityLabel, priorityLevel: issue.priority, estimate: issue.estimate, labels: issue.labels, comments: issue.comments, assignee: issue.assignee?.name ?? null, assigneeId: issue.assignee?.id ?? null },
       closed: CLOSED.has(issue.state.type),
       mine: Boolean(issue.assignee && issue.assignee.id === viewerId)
     }

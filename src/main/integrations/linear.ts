@@ -10,7 +10,7 @@ export type LinearCredential = { kind: 'api-key'; key: string } | { kind: 'oauth
 export class LinearAuthError extends Error {}
 
 const ISSUE_FIELDS = `
-  id identifier title description url priorityLabel estimate updatedAt
+  id identifier title description url priority priorityLabel estimate updatedAt
   state { id name type }
   assignee { id name }
   labels { nodes { name } }
@@ -23,6 +23,7 @@ interface RawIssue {
   title: string
   description: string | null
   url: string
+  priority: number
   priorityLabel: string
   estimate: number | null
   updatedAt: string
@@ -39,6 +40,7 @@ function toIssue(raw: RawIssue): LinearIssue {
     title: raw.title,
     description: raw.description ?? '',
     url: raw.url,
+    priority: raw.priority ?? 0,
     priorityLabel: raw.priorityLabel,
     estimate: raw.estimate,
     updatedAt: raw.updatedAt,

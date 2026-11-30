@@ -10,6 +10,8 @@ export interface LinearComment {
 export interface LinearData {
   state?: string
   priority?: string
+  /** Linear's priority as a number: 0 no priority, 1 urgent, 2 high, 3 medium, 4 low. Orders the Backlog. */
+  priorityLevel?: number | null
   estimate?: number | null
   labels?: string[]
   comments?: LinearComment[]
@@ -89,4 +91,23 @@ export interface TicketCard {
   tags: string[]
   links: { label: string; url: string }[]
   openUrl: string | null
+}
+
+/** Whether Linear gave the ticket a priority (urgent to low), the one the Backlog is ordered by. */
+export function hasPriority(linear: LinearData): boolean {
+  return priorityRank(linear) < 5
+}
+
+/** Where a ticket's priority puts it in the Backlog: urgent first, low last, and after those the ones with no priority. */
+function priorityRank(linear: LinearData): number {
+  const level = linear.priorityLevel
+  return typeof level === 'number' && level >= 1 && level <= 4 ? level : 5
+}
+
+/**
+ * Orders Backlog tickets by their Linear priority, highest first. The sort is stable, so tickets of the same
+ * priority keep the order they came in.
+ */
+export function byPriority<T>(items: T[], linear: (item: T) => LinearData): T[] {
+  return [...items].sort((a, b) => priorityRank(linear(a)) - priorityRank(linear(b)))
 }

@@ -140,4 +140,12 @@ describe('ticketCard in Watch CI and from Linear', () => {
     expect(card({ stage: 'backlog', status: 'idle', linear: { isNew: true } }).tags).toEqual(['New'])
     expect(card({ linear: { reassigned: true } }).tags).toEqual(['Reassigned in Linear'])
   })
+
+  it("tags Backlog tickets with their Linear priority, and nothing once they've started or when there's none", () => {
+    expect(card({ stage: 'backlog', status: 'idle', linear: { isNew: true, priority: 'High', priorityLevel: 2 } }).tags).toEqual(['New', 'High priority'])
+    expect(card({ stage: 'backlog', status: 'idle', linear: { priority: 'Urgent', priorityLevel: 1 } }).tags).toEqual(['Urgent priority'])
+    expect(card({ stage: 'backlog', status: 'idle', linear: { priority: 'No priority', priorityLevel: 0 } }).tags).toEqual([])
+    expect(card({ stage: 'backlog', status: 'idle', linear: { priority: 'High' } }).tags).toEqual([])
+    expect(card({ linear: { priority: 'High', priorityLevel: 2 } }).tags).toEqual([])
+  })
 })
