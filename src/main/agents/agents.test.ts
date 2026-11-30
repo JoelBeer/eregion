@@ -20,7 +20,7 @@ describe('parseClaudeLine (lines captured from Claude Code 2.1.303)', () => {
     ])
     expect(
       parseClaudeLine('{"type":"assistant","message":{"model":"claude-haiku-5-5","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"echo probe-ok","description":"Print"}}]},"parent_tool_use_id":null}')
-    ).toEqual([{ kind: 'tool', id: 'toolu_1', name: 'Bash', summary: '$ echo probe-ok' }])
+    ).toEqual([{ kind: 'tool', id: 'toolu_1', name: 'Bash', summary: '$ echo probe-ok', title: 'Print' }])
     expect(parseClaudeLine('{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_1","type":"tool_result","content":"probe-ok","is_error":false}]},"parent_tool_use_id":null}')).toEqual([
       { kind: 'tool-result', id: 'toolu_1', ok: true, output: 'probe-ok' }
     ])

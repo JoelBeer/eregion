@@ -14,7 +14,7 @@ export interface Usage {
 export type AgentEvent =
   | { kind: 'init'; sessionId: string; model: string }
   | { kind: 'text'; text: string }
-  | { kind: 'tool'; id: string; name: string; summary: string }
+  | { kind: 'tool'; id: string; name: string; summary: string; /** What the call is for, in the agent's own words, when it says (Claude Code describes each command). */ title?: string }
   | { kind: 'tool-result'; id: string; ok: boolean; output: string }
   | { kind: 'user'; text: string; dictated?: boolean; delivery?: 'now' | 'queue' }
   | { kind: 'result'; ok: boolean; text: string; costUsd: number | null; usage: Usage | null; turns: number }
@@ -41,6 +41,13 @@ export function usageLimitMessage(text: string | null | undefined): string | nul
 /** What a ticket shows when a run stopped on the usage limit. */
 export function usageLimitDetail(message: string): string {
   return `Claude's usage limit was reached ("${message}"). Start again once it resets.`
+}
+
+/** What a tool call is for, when the agent says: the description Claude Code gives each command and helper. */
+export function toolTitle(name: string, input: Record<string, unknown>): string | undefined {
+  if (name !== 'Bash' && name !== 'Task') return undefined
+  const text = typeof input.description === 'string' ? input.description.replace(/\s+/g, ' ').trim() : ''
+  return text || undefined
 }
 
 /** One line describing a tool call, the way the session panel shows it. */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentEvent } from './agent'
-import { conversationBlocks, describeTools } from './conversation'
+import { conversationBlocks, describeTools, stepTitle } from './conversation'
 
 describe('conversationBlocks', () => {
   it('folds the tool calls an agent makes under what it said, with their results', () => {
@@ -38,6 +38,38 @@ describe('conversationBlocks', () => {
     ])
     expect(blocks.map((block) => block.kind)).toEqual(['tools', 'user', 'tools', 'error'])
     expect(blocks[3]).toMatchObject({ text: 'The agent stopped with an error.' })
+  })
+})
+
+describe('stepTitle', () => {
+  it("uses the agent's own description of a command, and names the files", () => {
+    expect(
+      stepTitle([
+        { name: 'Bash', summary: '$ git status --short', title: 'Check what changed.' },
+        { name: 'Read', summary: 'read /home/joel/app/src/Game.tsx' },
+        { name: 'Read', summary: 'read /home/joel/app/src/score.ts' },
+        { name: 'Edit', summary: 'edited /home/joel/app/src/score.ts' }
+      ])
+    ).toBe('Check what changed, read Game.tsx and score.ts, edited score.ts')
+  })
+
+  it('falls back to the command itself when the agent gave no description', () => {
+    expect(stepTitle([{ name: 'Bash', summary: '$ npm test' }])).toBe('Ran npm test')
+    expect(stepTitle([{ name: 'Bash', summary: '$ php artisan test --filter=InvoiceDownloadTest --stop-on-failure' }])).toBe('Ran php artisan test --filter=InvoiceDownlo…')
+  })
+
+  it('groups files, and says how many more parts there were', () => {
+    const reads = ['a.ts', 'b.ts', 'c.ts', 'd.ts'].map((file) => ({ name: 'Read', summary: `read src/${file}` }))
+    expect(stepTitle(reads)).toBe('Read a.ts, b.ts and 2 more')
+    expect(
+      stepTitle([
+        { name: 'Grep', summary: 'searched for hintCost in src' },
+        { name: 'Write', summary: 'wrote src/hint.test.ts' },
+        { name: 'Bash', summary: '$ npm test', title: 'Run the tests' },
+        { name: 'TodoWrite', summary: 'updated its to-do list' },
+        { name: 'WebFetch', summary: 'fetched https://vitest.dev/guide/mocking' }
+      ])
+    ).toBe('Searched for hintCost, edited hint.test.ts, run the tests and 2 more')
   })
 })
 

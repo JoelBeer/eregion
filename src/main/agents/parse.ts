@@ -1,4 +1,4 @@
-import { summariseTool, type AgentEvent, type Usage } from '@shared/agent'
+import { summariseTool, toolTitle, type AgentEvent, type Usage } from '@shared/agent'
 
 type Json = Record<string, unknown>
 
@@ -42,7 +42,8 @@ export function parseClaudeLine(line: string): AgentEvent[] {
           events.push({ kind: 'text', text: part.text })
         } else if (part.type === 'tool_use') {
           const name = String(part.name ?? 'tool')
-          events.push({ kind: 'tool', id: String(part.id ?? ''), name, summary: summariseTool(name, (part.input as Json) ?? {}) })
+          const title = toolTitle(name, (part.input as Json) ?? {})
+          events.push({ kind: 'tool', id: String(part.id ?? ''), name, summary: summariseTool(name, (part.input as Json) ?? {}), ...(title ? { title } : {}) })
         }
       }
       return events

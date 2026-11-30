@@ -5,6 +5,8 @@ export interface ToolCall {
   id: string
   name: string
   summary: string
+  /** What it's for, in the agent's own words, when it said. */
+  title?: string
   /** Its place in the events, so a view can tell an earlier run's calls from the current run's. */
   index: number
   result: { ok: boolean; output: string } | null
@@ -28,7 +30,7 @@ export function conversationBlocks(events: AgentEvent[]): ConversationBlock[] {
     const key = String(index)
     switch (event.kind) {
       case 'tool': {
-        const call: ToolCall = { id: event.id, name: event.name, summary: event.summary, index, result: results.get(event.id) ?? null }
+        const call: ToolCall = { id: event.id, name: event.name, summary: event.summary, index, result: results.get(event.id) ?? null, ...(event.title ? { title: event.title } : {}) }
         const last = blocks.at(-1)
         if (last && (last.kind === 'say' || last.kind === 'tools')) last.tools.push(call)
         else blocks.push({ kind: 'tools', key, tools: [call] })
@@ -80,5 +82,60 @@ export function describeTools(tools: Pick<ToolCall, 'name'>[]): string {
     .filter((kind) => counts.has(kind))
     .map((kind) => WORDS[kind](counts.get(kind) as number))
     .join(', ')
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+const fileName = (path: string): string => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
+
+function clip(text: string, length: number): string {
+  const flat = text.replace(/\s+/g, ' ').trim()
+  return flat.length > length ? `${flat.slice(0, length - 1).trimEnd()}…` : flat
+}
+
+/** "A", "A and B", or "A, B and 2 more". */
+function listed(names: string[]): string {
+  const unique = [...new Set(names)]
+  if (unique.length <= 2) return unique.join(' and ')
+  return `${unique.slice(0, 2).join(', ')} and ${unique.length - 2} more`
+}
+
+/** A sentence's first letter in lower case, unless it starts a name or an acronym ("PHP", "README"). */
+function lowerFirst(text: string): string {
+  return /^[A-Z][a-z]/.test(text) ? text.charAt(0).toLowerCase() + text.slice(1) : text
+}
+
+/**
+ * What a burst of tool calls was for, as a title: "Check git status, read Game.tsx and score.ts, edited score.ts".
+ * A command uses the agent's own description of it when there is one, and the command itself otherwise; files are
+ * named, and grouped by what was done to them. At most three parts, then "and N more".
+ */
+export function stepTitle(tools: Pick<ToolCall, 'name' | 'summary' | 'title'>[]): string {
+  const parts: string[] = []
+  const groups = new Map<string, { at: number; names: string[] }>()
+  const group = (verb: string, name: string): void => {
+    const existing = groups.get(verb)
+    if (existing) existing.names.push(name)
+    else {
+      groups.set(verb, { at: parts.length, names: [name] })
+      parts.push(verb)
+    }
+  }
+  for (const tool of tools) {
+    const summary = tool.summary.trim()
+    const kind = toolKind(tool.name)
+    if (tool.title) parts.push(tool.title.replace(/[.\s]+$/, ''))
+    else if (kind === 'command') parts.push(`ran ${clip(summary.replace(/^\$\s*/, ''), 40)}`)
+    else if (kind === 'read') group('read', fileName(summary.replace(/^read\s+/, '')))
+    else if (kind === 'edit') group('edited', fileName(summary.replace(/^(edited|wrote)\s+/, '')))
+    else if (kind === 'search') group(summary.startsWith('listed') ? 'listed' : 'searched for', clip(summary.replace(/^(searched for|searched|listed)\s+/, '').replace(/\s+in\s+\S+$/, ''), 30))
+    else if (kind === 'web') group('looked up', clip(summary.replace(/^(fetched|searched the web for|searched)\s+/, '').replace(/^https?:\/\/([^/]+).*$/, '$1'), 30))
+    else parts.push(clip(summary, 40))
+  }
+  const phrases = parts.map((part, index) => {
+    const names = [...groups.entries()].find(([verb, entry]) => verb === part && entry.at === index)?.[1].names
+    return names ? `${part} ${listed(names)}` : part
+  })
+  const shown = phrases.slice(0, 3).map((phrase, index) => (index === 0 ? phrase : lowerFirst(phrase)))
+  const text = shown.join(', ') + (phrases.length > 3 ? ` and ${phrases.length - 3} more` : '')
   return text.charAt(0).toUpperCase() + text.slice(1)
 }

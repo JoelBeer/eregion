@@ -95,7 +95,7 @@ export function Sidebar({ projects, currentProjectId, active }: { projects: Proj
   }
 
   return (
-    <nav aria-label="Main" className="er-sidebar" style={{ flex: collapsed ? '0 0 72px' : '0 0 240px', width: collapsed ? 72 : 240, height: '100%', overflowY: 'auto' }}>
+    <nav aria-label="Main" className={`er-sidebar${collapsed ? ' collapsed' : ''}`} style={{ flex: collapsed ? '0 0 72px' : '0 0 240px', width: collapsed ? 72 : 240, height: '100%', overflowY: 'auto' }}>
       {/* With the app's own title bar, the name sits there instead. */}
       {!hasTitleBar() && (
         <div className="er-brand">

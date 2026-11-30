@@ -596,7 +596,7 @@ h3 {
   color: #ffffff;
 }
 
-/* A step: its dot, what it said, and a quiet line saying what it ran. */
+/* A step, on one line: its dot (which opens and closes what it ran), what it said or did, and how that went. */
 .er-turn {
   display: flex;
   flex-direction: column;
@@ -615,11 +615,11 @@ h3 {
 .er-turn.has-tools > .er-turn-head:hover {
   background: var(--chat-head-bg);
 }
-.er-turn-head:focus-visible {
-  outline: 2px solid var(--chat-accent);
-  outline-offset: 0;
-}
 .er-turn-dot {
+  box-sizing: content-box;
+  padding: 0;
+  border: none;
+  font: inherit;
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -629,6 +629,29 @@ h3 {
   margin-top: 8px;
   border-radius: 999px;
   background: var(--chat-accent);
+}
+button.er-turn-dot {
+  cursor: pointer;
+  /* A bigger target than the dot itself, without moving anything. */
+  position: relative;
+  transition: box-shadow 0.12s;
+}
+button.er-turn-dot::before {
+  content: '';
+  position: absolute;
+  inset: -8px;
+}
+button.er-turn-dot:hover,
+button.er-turn-dot.open {
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--chat-accent) 28%, transparent);
+}
+button.er-turn-dot.failed:hover,
+button.er-turn-dot.failed.open {
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--red-700) 28%, transparent);
+}
+button.er-turn-dot:focus-visible {
+  outline: 2px solid var(--chat-accent);
+  outline-offset: 4px;
 }
 .er-turn-dot.failed {
   background: var(--red-700);
@@ -651,12 +674,21 @@ h3 {
   color: var(--chat-dim);
 }
 .er-turn-meta {
+  flex: none;
+  max-width: 45%;
+  min-width: 0;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
+  margin-top: 3px;
   font-size: 12.5px;
+  white-space: nowrap;
   color: var(--chat-dim);
+}
+.er-call-title {
+  flex: none;
+  font-weight: 600;
 }
 .er-turn-meta .failed {
   color: var(--red-700);
@@ -858,4 +890,36 @@ h3 {
   color: inherit;
   font-size: 12px;
   opacity: 0.8;
+}
+
+/*
+ * The project switcher's menu lines its badges up with the switcher's own badge above it, and its two icon rows
+ * sit on the same centre line. Collapsed, the sidebar is one column of icons: everything in it is centred.
+ */
+.er-sidebar .er-menu {
+  padding: 4px 0;
+  overflow: hidden;
+}
+.er-sidebar .er-menu a {
+  padding: 6px 8px;
+  border-radius: 0;
+}
+.er-sidebar .er-menu a > svg {
+  flex: none;
+  margin: 0 4px;
+}
+.er-sidebar .er-switcher > .er-badge,
+.er-sidebar .er-menu .er-badge {
+  flex: none;
+}
+.er-sidebar.collapsed a,
+.er-sidebar.collapsed .er-navbtn,
+.er-sidebar.collapsed .er-switcher,
+.er-sidebar.collapsed .er-brand {
+  justify-content: center;
+  padding-left: 0;
+  padding-right: 0;
+}
+.er-sidebar.collapsed .er-menu a > svg {
+  margin: 0;
 }

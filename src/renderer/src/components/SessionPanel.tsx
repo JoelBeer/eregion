@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactElement, type ReactNode } from 'react'
 import type { AgentEvent } from '@shared/agent'
-import { conversationBlocks, describeTools, type ConversationBlock, type ToolCall } from '@shared/conversation'
+import { conversationBlocks, describeTools, stepTitle, type ConversationBlock, type ToolCall } from '@shared/conversation'
 import { agentName, useConnectors } from '../agents'
 import type { CrewMember, RunView } from '@shared/runs'
 import { NavIcon } from './icons'
@@ -74,6 +74,7 @@ function Call({ call, state }: { call: ToolCall; state: CallState }): ReactEleme
     <div className="er-call">
       <button type="button" className="er-call-row" aria-expanded={output ? open : undefined} disabled={!output} onClick={() => setOpen(!open)}>
         <Mark state={state} />
+        {call.title && <span className="er-call-title">{call.title}</span>}
         <span className="er-call-summary">{call.summary}</span>
         {state === 'unfinished' && <span className="er-call-note">didn't finish</span>}
         {output && <span className={`er-chevron${open ? ' open' : ''}`} aria-hidden>›</span>}
@@ -110,37 +111,40 @@ function Step({ text, tools, live }: { text: string | null; tools: ToolCall[]; l
     <div className={`er-turn${hasTools ? ' has-tools' : ''}${open ? ' open' : ''}`}>
       <div
         className="er-turn-head"
-        role={hasTools ? 'button' : undefined}
-        tabIndex={hasTools ? 0 : undefined}
-        aria-expanded={hasTools ? open : undefined}
-        title={hasTools ? (open ? 'Hide what it ran' : 'Show what it ran') : undefined}
+        // Clicking anywhere on the line works too; the dot is the control a keyboard or screen reader uses.
         onClick={(event) => hasTools && !clickedInside(event) && toggle()}
-        onKeyDown={(event) => {
-          if (hasTools && (event.key === 'Enter' || event.key === ' ') && event.target === event.currentTarget) {
-            event.preventDefault()
-            toggle()
-          }
-        }}
       >
-        <span className={`er-turn-dot ${state}`} aria-hidden>
-          {running && <span className="er-spinner er-spinner-xs" />}
-        </span>
-        <div className="er-turn-body">
-          {text ? <Markdown source={text} /> : <span className="er-turn-quiet">{describeTools(tools)}</span>}
-          {hasTools && (
-            <span className="er-turn-meta">
-              <span className={`er-chevron${open ? ' open' : ''}`} aria-hidden>›</span>
-              {text && <span>{describeTools(tools)}</span>}
-              {failed > 0 && <span className="failed">{failed} failed</span>}
-              {unfinished > 0 && !running && <span>{unfinished} didn't finish</span>}
-              {running && (
-                <span className="er-turn-now">
-                  {running.summary} · {duration(seconds)}
-                </span>
-              )}
-            </span>
-          )}
-        </div>
+        {/* The dot is the step's open and close control: it says how the commands went, and a ring shows it's open. */}
+        {hasTools ? (
+          <button
+            type="button"
+            className={`er-turn-dot ${state}${open ? ' open' : ''}`}
+            aria-expanded={open}
+            aria-label={open ? 'Hide what it ran' : 'Show what it ran'}
+            title={`${describeTools(tools)}. Click to ${open ? 'hide' : 'show'} them.`}
+            onClick={(event) => {
+              event.stopPropagation()
+              toggle()
+            }}
+          >
+            {running && <span className="er-spinner er-spinner-xs" />}
+          </button>
+        ) : (
+          <span className={`er-turn-dot ${state}`} aria-hidden />
+        )}
+        <div className="er-turn-body">{text ? <Markdown source={text} /> : <span className="er-turn-quiet">{stepTitle(tools)}</span>}</div>
+        {hasTools && (
+          <span className="er-turn-meta">
+            {text && <span>{describeTools(tools)}</span>}
+            {failed > 0 && <span className="failed">{failed} failed</span>}
+            {unfinished > 0 && !running && <span>{unfinished} didn't finish</span>}
+            {running && (
+              <span className="er-turn-now" title={running.summary}>
+                {running.title ?? running.summary} · {duration(seconds)}
+              </span>
+            )}
+          </span>
+        )}
       </div>
       {open && (
         <div className="er-turn-calls">
