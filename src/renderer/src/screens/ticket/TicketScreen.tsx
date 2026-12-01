@@ -18,7 +18,6 @@ import { Stepper, StatusPill, type Step } from '../../components/ui'
 import { useAction } from '../../hooks'
 import { href, navigate, type TicketTab } from '../../router'
 import { useCrew } from '../Board'
-import { SkimToggle } from '../../skim'
 import { EnvironmentLight, EnvironmentSetup } from './Environment'
 import { OpenFileButton, ReviewDecision, Severity, StopBanner } from './panels'
 import { PlanFlow } from './PlanFlow'
@@ -105,7 +104,6 @@ function OutputFile({ name, badge, children }: { name: string; badge?: ReactNode
 function OutputsTab({ ticketId, outputs }: { ticketId: number; outputs: TicketOutputs | undefined }): ReactElement {
   if (!outputs) return <span className="muted">Loading…</span>
   const review = outputs.review?.review
-  const hasWriting = Boolean(outputs.plan || outputs.spec || outputs.buildNotes || outputs.reviewerNotes || outputs.buildLog)
   const files = [
     outputs.plan && (
       <OutputFile key="plan" name="plan.md">
@@ -194,11 +192,6 @@ function OutputsTab({ ticketId, outputs }: { ticketId: number; outputs: TicketOu
   ].filter(Boolean)
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      {hasWriting && (
-        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-          <SkimToggle />
-        </div>
-      )}
       {files.length ? files : <span className="muted">No output files yet.</span>}
       {outputs.history.length > 0 && (
         <span className="muted" style={{ fontSize: 13 }}>
@@ -227,8 +220,6 @@ function ProofTab({ ticketId, outputs, hasProveStage: proves }: { ticketId: numb
                 ? 'Not proved yet. The Prove stage runs these checks after Build.'
                 : "Not proved: this ticket's pipeline has no Prove stage."}
         </span>
-        <div style={{ flex: 1 }} />
-        <SkimToggle />
       </div>
       {outputs.proof && outputs.proof.problems.length > 0 && <span className="error-text">{outputs.proof.problems.join('; ')}</span>}
       {outputs.checks && outputs.checks.parsed.problems.length > 0 && <span className="error-text">checks.md: {outputs.checks.parsed.problems.join('; ')}</span>}
@@ -418,7 +409,7 @@ export function TicketScreen({ projectId, ticketId, tab, thread = null }: { proj
   const carryOnHint = resumesStage ? `Enter carries on ${viewedCrew?.name ?? 'the agent'}'s conversation in ${stage?.name}` : `Enter asks ${viewedCrew?.name ?? 'the agent'} about this work (read-only)`
   const nextStage = currentIndex >= 0 ? (stages[currentIndex + 1] ?? null) : null
   const builder = crewForStage(nextStage ?? undefined, crew)
-  // The stage's own list of steps sits above its conversation, while you're looking at that stage's latest run.
+  // The stage's own list of steps is pinned under its conversation, while you're looking at that stage's latest run.
   const stepsShown = Boolean(outputs?.progress && stage && viewedRun && viewedRun.stage === stage.id && viewedRun.id === detail.runs.at(-1)?.id)
   // The current stage's own panels (its decision, its PRs, its checks) show only while you're looking at that stage,
   // not while you look back at an earlier run.
@@ -430,9 +421,9 @@ export function TicketScreen({ projectId, ticketId, tab, thread = null }: { proj
   const session = (extras: { footer?: ReactNode; prefill?: { text: string; at: number } } = {}): ReactNode =>
     (ticket.stage !== 'done' || runId !== null) && (
       <>
-        {stepsShown && outputs?.progress && stage && <RunSteps progress={outputs.progress} stageName={stage.name} crewName={viewedCrew?.name ?? 'The agent'} running={ticket.status === 'running'} />}
         <SessionPanel
           footer={extras.footer}
+          dock={stepsShown && outputs?.progress && stage ? <RunSteps docked progress={outputs.progress} stageName={stage.name} crewName={viewedCrew?.name ?? 'The agent'} running={ticket.status === 'running'} /> : undefined}
           prefill={extras.prefill}
           crew={viewedCrew}
           view={view}

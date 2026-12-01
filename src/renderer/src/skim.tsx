@@ -1,6 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactElement, type ReactNode } from 'react'
 import { skimPieces } from '@shared/skim'
-import { Switch } from './components/ui'
 
 interface Skim {
   on: boolean
@@ -11,7 +10,7 @@ const SETTING = 'reading.skim'
 
 const SkimContext = createContext<Skim>({ on: false, setOn: () => undefined })
 
-/** Skim reading for the whole window: one setting, so turning it on in one place turns it on everywhere you read. */
+/** Skim reading for the whole window: one setting, switched in Settings › Appearance, used everywhere you read. */
 export function SkimProvider({ children }: { children: ReactNode }): ReactElement {
   const [on, setOnState] = useState(false)
   useEffect(() => {
@@ -38,15 +37,5 @@ export function skim(text: string, keyPrefix: string | number = 's'): ReactNode[
     ) : (
       piece.text
     )
-  )
-}
-
-/** The switch that turns skim reading on and off, for the top of anything long to read. */
-export function SkimToggle(): ReactElement {
-  const { on, setOn } = useSkim()
-  return (
-    <span className="er-skim-toggle" title="Sets the start of every word in bold, so long text is quicker to read">
-      <Switch label="Skim reading" checked={on} onChange={setOn} />
-    </span>
   )
 }

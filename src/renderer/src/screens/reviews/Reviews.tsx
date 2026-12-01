@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactElement } from 'react'
-import type { ReviewRequest, ReviewSummary } from '@shared/reviews'
+import { waitingRows, type ReviewRequest, type ReviewSummary } from '@shared/reviews'
 import { useAction, useQuery } from '../../hooks'
 import { href, navigate } from '../../router'
 
@@ -26,69 +26,76 @@ export function updatedLabel(review: Pick<ReviewSummary, 'headSha' | 'remoteHead
   return 'Updated'
 }
 
-function RequestRow({ request, projectId }: { request: ReviewRequest; projectId: number }): ReactElement {
-  const start = useAction(async () => {
-    const review = await window.eregion.startReview(projectId, { url: request.url })
-    navigate({ name: 'review', projectId, reviewId: review.id })
+function AgentChip({ review }: { review: ReviewSummary | null }): ReactElement | null {
+  const agent = review?.agentReview
+  if (!agent) return null
+  if (agent.state === 'running' || agent.state === 'posting') return <Chip tone="info">Agent reviewing</Chip>
+  if (agent.state === 'done') return <Chip tone="info" title="Its findings are drafts in your review">{agent.findings === 0 ? 'Agent found nothing' : `Agent found ${agent.findings}`}</Chip>
+  return null
+}
+
+function WaitingRow({ request, review, projectId }: { request: ReviewRequest | null; review: ReviewSummary | null; projectId: number }): ReactElement {
+  const reviewId = review?.id ?? request?.reviewId ?? null
+  const open = async (): Promise<number> => {
+    if (reviewId !== null) return reviewId
+    if (!request) throw new Error('Nothing to open')
+    return (await window.eregion.startReview(projectId, { url: request.url })).id
+  }
+  const start = useAction(async () => navigate({ name: 'review', projectId, reviewId: await open() }))
+  const startAgent = useAction(async () => {
+    const id = await open()
+    await window.eregion.startAgentReview(id, null)
+    navigate({ name: 'review', projectId, reviewId: id })
   })
+  const agentBusy = review?.agentReview?.state === 'running' || review?.agentReview?.state === 'posting'
+  const updated = review ? updatedLabel(review) : null
+  const label = request ? `${request.repo} #${request.number}` : review ? `${review.repo} ${review.kind === 'pr' ? `#${review.prNumber}` : review.headRef}` : ''
+  const title = request?.title ?? review?.title ?? ''
+  const byline = request ? `${request.author} · updated ${ago(request.updatedAt)}` : review ? `${review.author ? `${review.author} · ` : ''}into ${review.baseRef} · you started this from a ${review.kind === 'pr' ? 'link' : 'branch'}` : ''
+  const error = start.error ?? startAgent.error
   return (
     <li style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 0', borderTop: '1px solid var(--divider-100, #E6EEF2)', flexWrap: 'wrap' }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flex: 1, minWidth: 240 }}>
         <span>
           <span className="mono muted" style={{ fontSize: 13 }}>
-            {request.repo} #{request.number}
+            {label}
           </span>{' '}
-          <strong>{request.title}</strong>
+          <strong>{title}</strong>
         </span>
         <span className="muted" style={{ fontSize: 13 }}>
-          {request.author} · updated {ago(request.updatedAt)}
+          {byline}
         </span>
       </div>
-      {request.draft && <Chip>Draft</Chip>}
-      {request.reviewId ? (
-        <a className="er-btn er-btn-sm" href={href({ name: 'review', projectId, reviewId: request.reviewId })}>
-          Open review
-        </a>
-      ) : (
-        <button type="button" className="er-btn er-btn-sm er-btn-primary" onClick={() => void start.run()} disabled={start.pending}>
-          {start.pending ? 'Fetching…' : 'Start review'}
-        </button>
-      )}
-      {start.error && <span className="error-text" style={{ flexBasis: '100%' }}>{start.error}</span>}
-    </li>
-  )
-}
-
-function ReviewRow({ review, projectId }: { review: ReviewSummary; projectId: number }): ReactElement {
-  const updated = updatedLabel(review)
-  return (
-    <li style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 0', borderTop: '1px solid var(--divider-100, #E6EEF2)', flexWrap: 'wrap' }}>
-      <a href={href({ name: 'review', projectId, reviewId: review.id })} style={{ display: 'flex', flexDirection: 'column', gap: 2, flex: 1, minWidth: 240, textDecoration: 'none', color: 'inherit' }}>
-        <span>
-          <span className="mono muted" style={{ fontSize: 13 }}>
-            {review.repo} {review.kind === 'pr' ? `#${review.prNumber}` : review.headRef}
-          </span>{' '}
-          <strong>{review.title}</strong>
-        </span>
-        <span className="muted" style={{ fontSize: 13 }}>
-          {review.author ? `${review.author} · ` : ''}into {review.baseRef}
-        </span>
-      </a>
-      {review.state === 'merged' && <Chip>Merged</Chip>}
-      {review.state === 'closed' && <Chip>Closed</Chip>}
+      {request?.draft && <Chip>Draft</Chip>}
       {updated && (
         <Chip tone="amber" title="The author pushed after you opened this review. Pull latest on the review brings them in.">
           {updated}
         </Chip>
       )}
-      {review.newComments > 0 && (
+      {review && review.newComments > 0 && (
         <Chip tone="info" title="Comments by other people since you last opened this review">{`${review.newComments} new comment${review.newComments === 1 ? '' : 's'}`}</Chip>
       )}
-      {review.checkError && (
+      <AgentChip review={review} />
+      {!agentBusy && (review?.agentReview?.state !== 'done') && (
+        <button type="button" className="er-btn er-btn-sm" onClick={() => void startAgent.run()} disabled={startAgent.pending || start.pending} title="A crew member reviews it; what it finds becomes draft comments in your review">
+          {startAgent.pending ? 'Starting…' : 'Agent review'}
+        </button>
+      )}
+      {reviewId !== null ? (
+        <a className="er-btn er-btn-sm er-btn-primary" href={href({ name: 'review', projectId, reviewId })}>
+          Open review
+        </a>
+      ) : (
+        <button type="button" className="er-btn er-btn-sm er-btn-primary" onClick={() => void start.run()} disabled={start.pending || startAgent.pending}>
+          {start.pending ? 'Fetching…' : 'Start review'}
+        </button>
+      )}
+      {review?.checkError && (
         <span className="muted" style={{ fontSize: 12, flexBasis: '100%' }}>
           Couldn't check GitHub: {review.checkError}
         </span>
       )}
+      {error && <span className="error-text" style={{ flexBasis: '100%' }}>{error}</span>}
     </li>
   )
 }
@@ -132,38 +139,31 @@ export function Reviews({ projectId }: { projectId: number }): ReactElement {
     navigate({ name: 'review', projectId, reviewId: review.id })
   })
   const githubRepos = repos.filter((repo) => repo.githubRepo)
+  const rows = requests.data || reviews.data ? waitingRows(requests.data ?? [], reviews.data ?? []) : []
 
   return (
     <main style={{ flex: 1, minWidth: 0, padding: '24px 28px', display: 'flex', flexDirection: 'column', gap: 18 }}>
       <header style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
         <h1 style={{ fontSize: 26 }}>Reviews</h1>
-        <span className="muted">Review a colleague's PR or branch in its own worktree, with its GitHub comments beside the code.</span>
+        <span className="muted">Review a colleague's PR or branch in its own worktree, with its GitHub comments beside the code. Once you've submitted your review, it drops off this list.</span>
       </header>
 
       <section className="panel" aria-label="Waiting for your review">
         <h2 style={{ fontSize: 17 }}>Waiting for your review</h2>
-        {githubRepos.length === 0 && <span className="muted">None of this project's repos is on GitHub, so there's nothing to list.</span>}
         {requests.error && <span className="error-text">Couldn't ask GitHub: {requests.error}</span>}
-        {githubRepos.length > 0 && !requests.data && !requests.error && <span className="muted">Asking GitHub…</span>}
-        {requests.data && requests.data.length === 0 && githubRepos.length > 0 && <span className="muted">No open PRs on {githubRepos.map((repo) => repo.githubRepo).join(', ')} are waiting for your review.</span>}
-        {requests.data && requests.data.length > 0 && (
-          <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-            {requests.data.map((request) => (
-              <RequestRow key={request.url} request={request} projectId={projectId} />
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <section className="panel" aria-label="Your reviews">
-        <h2 style={{ fontSize: 17 }}>Your reviews</h2>
         {reviews.error && <span className="error-text">{reviews.error}</span>}
-        {!reviews.data && !reviews.error && <span className="muted">Loading…</span>}
-        {reviews.data && reviews.data.length === 0 && <span className="muted">You haven't opened a review yet. Start one from the list above, or from a link below.</span>}
-        {reviews.data && reviews.data.length > 0 && (
+        {githubRepos.length > 0 && !requests.data && !requests.error && <span className="muted">Asking GitHub…</span>}
+        {(githubRepos.length === 0 || requests.data || requests.error) && reviews.data && rows.length === 0 && (
+          <span className="muted">
+            {githubRepos.length === 0
+              ? "None of this project's repos is on GitHub, so no PRs are listed. You can still review a branch below."
+              : `No open PRs on ${githubRepos.map((repo) => repo.githubRepo).join(', ')} are waiting for your review.`}
+          </span>
+        )}
+        {rows.length > 0 && (
           <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-            {reviews.data.map((review) => (
-              <ReviewRow key={review.id} review={review} projectId={projectId} />
+            {rows.map((row) => (
+              <WaitingRow key={row.request?.url ?? `review-${row.review?.id}`} request={row.request} review={row.review} projectId={projectId} />
             ))}
           </ul>
         )}

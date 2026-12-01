@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fuzzyFilter, modelUri, parseModelUri, pathToUri, relativeToRoot, symbolTrail, uriToPath, type NavSymbol } from './nav'
+import { doubleShift, fuzzyFilter, modelUri, parseModelUri, pathToUri, relativeToRoot, symbolTrail, uriToPath, type NavSymbol } from './nav'
 
 describe('file URIs', () => {
   it('round-trips POSIX and Windows paths, with spaces and unicode', () => {
@@ -44,5 +44,37 @@ describe('symbolTrail', () => {
     expect(symbolTrail(symbols, 25).map((item) => item.name)).toEqual(['Invoice', 'tax'])
     expect(symbolTrail(symbols, 5).map((item) => item.name)).toEqual(['Invoice'])
     expect(symbolTrail(symbols, 50)).toEqual([])
+  })
+})
+
+describe('doubleShift', () => {
+  const tap = (spot: ReturnType<typeof doubleShift>, at: number, hold = 60): boolean => {
+    spot({ type: 'keydown', key: 'Shift' }, at)
+    return spot({ type: 'keyup', key: 'Shift' }, at + hold)
+  }
+
+  it('fires on the second of two quick taps, then starts over', () => {
+    const spot = doubleShift()
+    expect(tap(spot, 0)).toBe(false)
+    expect(tap(spot, 200)).toBe(true)
+    expect(tap(spot, 400)).toBe(false)
+    expect(tap(spot, 600)).toBe(true)
+  })
+
+  it('ignores taps too far apart, a held Shift, and Shift with another key', () => {
+    const spot = doubleShift()
+    expect(tap(spot, 0)).toBe(false)
+    expect(tap(spot, 1000)).toBe(false)
+    expect(tap(spot, 1200, 800)).toBe(false)
+    // Shift-A (a capital) between two taps breaks the run.
+    spot({ type: 'keydown', key: 'Shift' }, 3000)
+    spot({ type: 'keydown', key: 'A' }, 3020)
+    spot({ type: 'keyup', key: 'Shift' }, 3050)
+    expect(tap(spot, 3100)).toBe(false)
+    expect(tap(spot, 3200)).toBe(true)
+    // Key repeat from holding Shift down doesn't restart the press.
+    spot({ type: 'keydown', key: 'Shift' }, 5000)
+    spot({ type: 'keydown', key: 'Shift', repeat: true }, 5500)
+    expect(spot({ type: 'keyup', key: 'Shift' }, 5600)).toBe(false)
   })
 })

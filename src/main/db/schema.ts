@@ -343,5 +343,54 @@ export const migrations: string[] = [
   // How a finished ticket ended when it wasn't by merging: 'no-change' is closed in Plan with nothing to build.
   `
   ALTER TABLE tickets ADD COLUMN outcome TEXT;
+  `,
+  // Agent reviews of a review's PR: the run, the commit it read, its findings (JSON, with what became of each on
+  // GitHub) and how it went. Their runs belong to the review, so Costs can count them: runs gains review_id, and
+  // its CHECK (a ticket or a chat) takes a review too. SQLite can't change a CHECK, so the table is rebuilt;
+  // migrate() turns foreign keys off around this.
+  `
+  CREATE TABLE runs_new (
+    id INTEGER PRIMARY KEY,
+    ticket_id INTEGER REFERENCES tickets(id) ON DELETE CASCADE,
+    chat_id INTEGER REFERENCES chats(id) ON DELETE CASCADE,
+    review_id INTEGER REFERENCES reviews(id) ON DELETE CASCADE,
+    stage TEXT NOT NULL,
+    crew_id INTEGER REFERENCES crew(id) ON DELETE SET NULL,
+    adapter TEXT NOT NULL,
+    model TEXT NOT NULL,
+    loop INTEGER NOT NULL DEFAULT 1,
+    session_id TEXT,
+    started_at TEXT NOT NULL DEFAULT (datetime('now')),
+    ended_at TEXT,
+    result TEXT NOT NULL DEFAULT 'running' CHECK (result IN ('running', 'done', 'failed', 'stopped')),
+    tokens_in INTEGER,
+    tokens_out INTEGER,
+    tokens_cached INTEGER,
+    cost_usd REAL,
+    cost_source TEXT,
+    reset_at TEXT,
+    CHECK (ticket_id IS NOT NULL OR chat_id IS NOT NULL OR review_id IS NOT NULL)
+  );
+  INSERT INTO runs_new (id, ticket_id, chat_id, stage, crew_id, adapter, model, loop, session_id, started_at, ended_at, result, tokens_in, tokens_out, tokens_cached, cost_usd, cost_source, reset_at)
+    SELECT id, ticket_id, chat_id, stage, crew_id, adapter, model, loop, session_id, started_at, ended_at, result, tokens_in, tokens_out, tokens_cached, cost_usd, cost_source, reset_at FROM runs;
+  DROP TABLE runs;
+  ALTER TABLE runs_new RENAME TO runs;
+  CREATE INDEX runs_ticket ON runs(ticket_id);
+  CREATE INDEX runs_chat ON runs(chat_id);
+  CREATE INDEX runs_review ON runs(review_id);
+  CREATE TABLE agent_reviews (
+    id INTEGER PRIMARY KEY,
+    review_id INTEGER NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+    run_id INTEGER REFERENCES runs(id) ON DELETE SET NULL,
+    crew_id INTEGER,
+    head_sha TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'running' CHECK (state IN ('running', 'posting', 'done', 'failed', 'stopped')),
+    summary TEXT,
+    findings TEXT NOT NULL DEFAULT '[]',
+    note TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    finished_at TEXT
+  );
+  CREATE INDEX agent_reviews_review ON agent_reviews(review_id);
   `
 ]

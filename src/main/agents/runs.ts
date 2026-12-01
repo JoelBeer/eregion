@@ -57,6 +57,8 @@ function toSummary(row: RunRow): RunSummary {
 export interface NewRun {
   ticketId?: number | null
   chatId?: number | null
+  /** An agent review of a PR (Reviews). */
+  reviewId?: number | null
   stage: string
   crewId: number | null
   adapter: AdapterId
@@ -70,8 +72,8 @@ export class RunStore {
 
   create(run: NewRun): RunSummary {
     const result = this.db
-      .prepare('INSERT INTO runs (ticket_id, chat_id, stage, crew_id, adapter, model, loop) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(run.ticketId ?? null, run.chatId ?? null, run.stage, run.crewId, run.adapter, run.model, run.loop ?? 1)
+      .prepare('INSERT INTO runs (ticket_id, chat_id, review_id, stage, crew_id, adapter, model, loop) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(run.ticketId ?? null, run.chatId ?? null, run.reviewId ?? null, run.stage, run.crewId, run.adapter, run.model, run.loop ?? 1)
     return this.get(Number(result.lastInsertRowid))
   }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { draftCount, hunkLines, isNewComment, openPrComments, parsePrLink, prCommentOutcomes, prCommentsNote, reviewSlug, threadPlacement } from './reviews'
+import { draftCount, hunkLines, isNewComment, openPrComments, parsePrLink, prCommentOutcomes, prCommentsNote, reviewDone, reviewSlug, threadPlacement, waitingRows, type ReviewRequest, type ReviewSummary } from './reviews'
 
 describe('parsePrLink', () => {
   it('reads owner/name and number from PR links', () => {
@@ -108,5 +108,57 @@ describe('PR comments for Build', () => {
       ['C2', { outcome: 'explained', note: 'the name is used by the API clients' }],
       ['C3', { outcome: 'addressed', note: null }]
     ])
+  })
+})
+
+describe('waitingRows', () => {
+  const summary = (id: number, changes: Partial<ReviewSummary> = {}): ReviewSummary => ({
+    id,
+    projectId: 1,
+    repoId: 1,
+    repo: 'app',
+    kind: 'pr',
+    prNumber: id,
+    prUrl: `https://github.com/o/app/pull/${id}`,
+    title: `PR ${id}`,
+    author: 'sam',
+    baseRef: 'main',
+    headRef: `feature-${id}`,
+    headSha: 'a',
+    remoteHeadSha: 'a',
+    state: 'open',
+    createdAt: '2026-12-01 09:00:00',
+    newCommits: 0,
+    newComments: 0,
+    checkError: null,
+    submittedAt: null,
+    agentReview: null,
+    ...changes
+  })
+  const request = (number: number, reviewId: number | null): ReviewRequest => ({ githubRepo: 'o/app', repo: 'app', number, url: `https://github.com/o/app/pull/${number}`, title: `PR ${number}`, author: 'sam', updatedAt: '2026-12-01T09:00:00Z', draft: false, reviewId })
+
+  it('lists requested PRs with their reviews, then open reviews you started yourself, leaving out finished ones', () => {
+    const rows = waitingRows(
+      [request(1, 1), request(2, null)],
+      [
+        summary(1),
+        summary(3, { kind: 'branch', prNumber: null, prUrl: null }),
+        summary(4, { submittedAt: '2026-12-01T10:00:00Z' }),
+        summary(5, { state: 'merged' }),
+        summary(6, { submittedAt: '2026-11-30T10:00:00Z' })
+      ]
+    )
+    expect(rows.map((row) => [row.request?.number ?? null, row.review?.id ?? null])).toEqual([
+      [1, 1],
+      [2, null],
+      [null, 3],
+      [null, 6]
+    ])
+  })
+
+  it('counts a review as done once you submit on GitHub after starting it here', () => {
+    expect(reviewDone({ createdAt: '2026-12-01 09:00:00', submittedAt: null })).toBe(false)
+    expect(reviewDone({ createdAt: '2026-12-01 09:00:00', submittedAt: '2026-12-01T09:00:00Z' })).toBe(true)
+    expect(reviewDone({ createdAt: '2026-12-01 09:00:00', submittedAt: '2026-12-01T08:59:59Z' })).toBe(false)
   })
 })

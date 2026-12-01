@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PlanQuestion } from './outputs'
-import { answersMessage, answerText, isOpen, parseQuestions, questionsFileProblems, recommendedAnswer, withAnswers } from './questions'
+import { answersMessage, answerText, isOpen, nextOpen, parseQuestions, questionsFileProblems, recommendedAnswer, withAnswers } from './questions'
 
 const FILE = JSON.stringify({
   questions: [
@@ -110,5 +110,15 @@ describe('answers', () => {
     expect(next.questions[1].answer).toEqual({ options: [], text: 'hints.show', sent: false })
     expect(next.questions[0]).toEqual(JSON.parse(FILE).questions[0])
     expect(withAnswers('nope', {})).toBeNull()
+  })
+})
+
+describe('nextOpen', () => {
+  it('moves on to the next open question, comes round to the start, and stays put when none is left', () => {
+    const open = (...indexes: number[]) => (index: number) => indexes.includes(index)
+    expect(nextOpen(5, 1, open(1, 3, 4))).toBe(3)
+    expect(nextOpen(5, 4, open(0, 2, 4))).toBe(0)
+    expect(nextOpen(5, 2, open(2))).toBe(2)
+    expect(nextOpen(1, 0, open(0))).toBe(0)
   })
 })

@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import type { StageConfig } from '@shared/pipeline'
-import { isOpen } from '@shared/questions'
 import type { CrewMember } from '@shared/runs'
 import { docSections, type DocSection } from '@shared/skim'
 import type { TicketOutputs } from '@shared/ticketDetail'
@@ -9,8 +8,7 @@ import { DictatedInput } from '../../components/DictatedInput'
 import { Markdown } from '../../components/Markdown'
 import { Chip } from '../../components/ui'
 import { useAction } from '../../hooks'
-import { SkimToggle } from '../../skim'
-import { questionAnchor, QuestionCards } from './QuestionCards'
+import { QuestionCards } from './QuestionCards'
 
 type StepId = 'questions' | 'plan' | 'spec' | 'checks' | 'accept'
 
@@ -85,8 +83,6 @@ function DocReview({
         <span className="muted" style={{ fontSize: 13 }}>
           Section {index + 1} of {sections.length}
         </span>
-        <div style={{ flex: 1 }} />
-        <SkimToggle />
       </div>
       <nav className="er-plan-dots" aria-label={`Sections of ${file}`}>
         {sections.map((item, position) => (
@@ -171,7 +167,6 @@ export function PlanFlow({
   const plannerName = planner?.name ?? 'the planner'
   const cards = outputs?.questions ?? null
   const planQuestions = plan?.parsed.questions ?? []
-  const answered = cards ? cards.filter((card) => !isOpen(card, planQuestions)).length : 0
 
   // A new run (the planner answering you, or rewriting the plan) puts you back with the conversation.
   useEffect(() => {
@@ -202,6 +197,16 @@ export function PlanFlow({
   const changing = plan?.parsed.repos.filter((repo) => repo.changes).map((repo) => repo.name) ?? []
   const nextLabel = `Next: ${noChange ? 'close, no change needed' : acceptLabel.toLowerCase()}`
 
+  // What to do once the questions are done, at the end of the conversation: read the plan (or why nothing's needed).
+  const nextStep = canRead ? (
+    <div className="er-qnext">
+      <span>{noChange ? `${plannerName} found nothing that needs changing.` : 'Every question is answered.'}</span>
+      <button type="button" className="er-btn er-btn-primary er-btn-sm" onClick={() => setChosen('plan')}>
+        {noChange ? 'Next: read why →' : 'Next: review the plan →'}
+      </button>
+    </div>
+  ) : null
+
   const change = async (text: string, dictated: boolean): Promise<void> => {
     await onChange(text, dictated)
     setChosen('questions')
@@ -225,53 +230,26 @@ export function PlanFlow({
 
       {current === 'questions' && (
         <>
-          <section className="panel" aria-label="Questions">
-            <h2 style={{ fontSize: 17 }}>
-              {running ? `${plannerName} is working on the plan` : !plan ? 'No plan yet' : open > 0 ? `${open} ${open === 1 ? 'question' : 'questions'} waiting for you` : 'No questions waiting'}
-            </h2>
-            {cards && cards.length > 0 ? (
-              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-                <span className="label">
-                  {cards.length} {cards.length === 1 ? 'question' : 'questions'}, {answered} answered
-                </span>
-                {viewingLatest && !running && (
-                  <nav className="er-plan-dots" aria-label="Questions">
-                    {cards.map((card, index) => (
-                      <button key={card.id} type="button" className={isOpen(card, planQuestions) ? undefined : 'seen'} title={card.title} onClick={() => document.getElementById(questionAnchor(card.id))?.scrollIntoView({ block: 'center', behavior: 'smooth' })}>
-                        Question {index + 1}
-                      </button>
-                    ))}
-                  </nav>
-                )}
-              </div>
-            ) : (
-              plan && plan.parsed.questions.length > 0 && <Markdown source={plan.parsed.questions.map((question) => `- [${question.answered ? 'x' : ' '}] ${question.text}`).join('\n')} />
-            )}
-            <span className="muted" style={{ fontSize: 13 }}>
-              {running
-                ? 'The steps after this one open when it stops.'
-                : !plan
-                  ? `Talk to ${plannerName} below. The plan appears here once it's written.`
-                  : open > 0
-                    ? cards
-                      ? `Answer on the cards at the end of the conversation. ${plannerName} gets your answers together.`
-                      : `Answer in the conversation below. ${plannerName} ticks each one off in the plan.`
-                    : noChange
-                      ? `${plannerName} found nothing that needs changing. Next, read why.`
-                      : 'Every question is answered. Next, read the plan.'}
-            </span>
-            {canRead && (
-              <div>
-                <button type="button" className={`er-btn${open === 0 ? ' er-btn-primary' : ''}`} onClick={() => setChosen('plan')}>
-                  {open === 0 ? 'Next: review the plan →' : 'Read the plan so far →'}
-                </button>
-              </div>
-            )}
-          </section>
           {conversation({
             prefill,
-            footer:
-              cards && viewingLatest && !running ? <QuestionCards ticketId={ticket.id} cards={cards} planQuestions={planQuestions} planner={plannerName} onDiscuss={(text) => setPrefill({ text, at: Date.now() })} /> : undefined
+            footer: viewingLatest && !running ? (
+              cards ? (
+                <QuestionCards ticketId={ticket.id} cards={cards} planQuestions={planQuestions} planner={plannerName} onDiscuss={(text) => setPrefill({ text, at: Date.now() })} done={nextStep} />
+              ) : (
+                <>
+                  {plan && open > 0 && (
+                    <div className="er-qcard" aria-label="Open questions">
+                      <span className="label">Open questions in the plan</span>
+                      <Markdown source={plan.parsed.questions.map((question) => `- [${question.answered ? 'x' : ' '}] ${question.text}`).join('\n')} />
+                      <span className="muted" style={{ fontSize: 13 }}>
+                        Answer in the message box. {plannerName} ticks each one off in the plan.
+                      </span>
+                    </div>
+                  )}
+                  {open === 0 && nextStep}
+                </>
+              )
+            ) : undefined
           })}
         </>
       )}

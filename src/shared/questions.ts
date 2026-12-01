@@ -176,3 +176,15 @@ export function withAnswers(source: string, answers: Record<string, QuestionAnsw
     return null
   }
 }
+
+/**
+ * Which question to show after the one at `from` is answered: the next open one after it, coming round to the
+ * start, or `from` itself when none is left open.
+ */
+export function nextOpen(count: number, from: number, isOpenAt: (index: number) => boolean): number {
+  for (let step = 1; step < count; step++) {
+    const index = (from + step) % count
+    if (isOpenAt(index)) return index
+  }
+  return from
+}

@@ -29,6 +29,8 @@ export interface PrActivity {
   headSha: string
   viewer: string
   comments: { author: string; createdAt: string }[]
+  /** When you last submitted a review of it (not a pending one), or null. */
+  viewerSubmittedAt: string | null
 }
 
 function split(githubRepo: string): { owner: string; name: string } {
@@ -66,6 +68,7 @@ query($owner: String!, $name: String!, $number: Int!) {
     pullRequest(number: $number) {
       state headRefOid
       comments(last: 100) { nodes { createdAt author { login } } }
+      reviews(last: 50) { nodes { state submittedAt author { login } } }
       reviewThreads(last: 100) { nodes { comments(last: 50) { nodes { createdAt state author { login } } } } }
     }
   }
@@ -237,7 +240,7 @@ export class GitHubReviews {
   }
 
   async activity(runner: Runner, cwd: string, githubRepo: string, number: number): Promise<PrActivity> {
-    type Data = { viewer: { login: string }; repository: { pullRequest: { state: string; headRefOid: string; comments: { nodes: { createdAt: string; author: { login: string } | null }[] }; reviewThreads: { nodes: { comments: { nodes: { createdAt: string; state: string; author: { login: string } | null }[] } }[] } } | null } | null }
+    type Data = { viewer: { login: string }; repository: { pullRequest: { state: string; headRefOid: string; comments: { nodes: { createdAt: string; author: { login: string } | null }[] }; reviews?: { nodes: { state: string; submittedAt: string | null; author: { login: string } | null }[] }; reviewThreads: { nodes: { comments: { nodes: { createdAt: string; state: string; author: { login: string } | null }[] } }[] } } | null } | null }
     const data = await this.graphql<Data>(runner, cwd, ACTIVITY, { ...split(githubRepo), number })
     const pr = data.repository?.pullRequest
     if (!pr) throw new Error(`There's no PR #${number} on ${githubRepo}, or this GitHub account can't see it`)
@@ -245,7 +248,11 @@ export class GitHubReviews {
       ...pr.comments.nodes.map((comment) => ({ author: comment.author?.login ?? GHOST, createdAt: comment.createdAt })),
       ...pr.reviewThreads.nodes.flatMap((thread) => thread.comments.nodes.filter((comment) => comment.state !== 'PENDING').map((comment) => ({ author: comment.author?.login ?? GHOST, createdAt: comment.createdAt })))
     ]
-    return { state: prState(pr.state), headSha: pr.headRefOid, viewer: data.viewer.login, comments }
+    const submitted = (pr.reviews?.nodes ?? [])
+      .filter((review) => review.author?.login === data.viewer.login && review.state !== 'PENDING' && review.submittedAt)
+      .map((review) => review.submittedAt as string)
+      .sort()
+    return { state: prState(pr.state), headSha: pr.headRefOid, viewer: data.viewer.login, comments, viewerSubmittedAt: submitted.at(-1) ?? null }
   }
 
   /** Your pending review on the PR, made if you have none yet. */
@@ -260,8 +267,11 @@ export class GitHubReviews {
     return data.addPullRequestReview.pullRequestReview.id
   }
 
-  /** A new thread as a draft in your pending review: on a line or range, or on the whole file. */
-  async addThread(runner: Runner, cwd: string, conversation: Pick<PrConversation, 'prId' | 'pendingReviewId'>, thread: NewThread): Promise<void> {
+  /**
+   * A new thread as a draft in your pending review: on a line or range, or on the whole file. Returns the pending
+   * review (made if you had none) and the new thread.
+   */
+  async addThread(runner: Runner, cwd: string, conversation: Pick<PrConversation, 'prId' | 'pendingReviewId'>, thread: NewThread): Promise<{ reviewId: string; threadId: string | null }> {
     const review = await this.pendingReview(runner, cwd, conversation)
     const input: Record<string, unknown> = { pullRequestReviewId: review, path: thread.path, body: thread.body }
     if ('file' in thread) input.subjectType = 'FILE'
@@ -273,7 +283,13 @@ export class GitHubReviews {
         input.startSide = thread.side
       }
     }
-    await this.graphql(runner, cwd, 'mutation($input: AddPullRequestReviewThreadInput!) { addPullRequestReviewThread(input: $input) { thread { id } } }', { input })
+    const data = await this.graphql<{ addPullRequestReviewThread: { thread: { id: string } | null } | null }>(
+      runner,
+      cwd,
+      'mutation($input: AddPullRequestReviewThreadInput!) { addPullRequestReviewThread(input: $input) { thread { id } } }',
+      { input }
+    )
+    return { reviewId: review, threadId: data?.addPullRequestReviewThread?.thread?.id ?? null }
   }
 
   /**

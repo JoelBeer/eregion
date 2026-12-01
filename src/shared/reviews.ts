@@ -1,4 +1,5 @@
 /** Reviewing other people's PRs and branches, and the GitHub comment threads shown in a diff. */
+import type { AgentReviewBrief } from './agentReview'
 
 export type ReviewState = 'open' | 'merged' | 'closed' | 'removed'
 
@@ -31,6 +32,10 @@ export interface ReviewSummary extends Review {
   newComments: number
   /** Why the latest check on GitHub failed, if it did. */
   checkError: string | null
+  /** When you last submitted a review of the PR on GitHub, or null. A review submitted after this one started is done. */
+  submittedAt: string | null
+  /** The latest agent review of it, if it has had one. */
+  agentReview: AgentReviewBrief | null
 }
 
 /** An open PR on one of the project's repos where your review is requested. */
@@ -298,4 +303,22 @@ export function prCommentOutcomes(buildNotes: string, labels: string[]): Map<str
   }
   for (const label of labels) if (!outcomes.has(label)) outcomes.set(label, { outcome: 'addressed', note: null })
   return outcomes
+}
+
+/** A review is done once you've submitted a review of its PR on GitHub after starting it here. */
+export function reviewDone(review: Pick<ReviewSummary, 'submittedAt' | 'createdAt'>): boolean {
+  if (!review.submittedAt) return false
+  return new Date(review.submittedAt).getTime() >= new Date(`${review.createdAt.replace(' ', 'T')}Z`).getTime()
+}
+
+/**
+ * What's waiting for your review: PRs where GitHub says your review is requested, then the reviews you started
+ * here from a link or a branch that aren't done yet. Merged, closed and submitted ones drop off.
+ */
+export function waitingRows(requests: ReviewRequest[], reviews: ReviewSummary[]): { request: ReviewRequest | null; review: ReviewSummary | null }[] {
+  const byId = new Map(reviews.map((review) => [review.id, review]))
+  const requested = requests.map((request) => ({ request, review: request.reviewId !== null ? (byId.get(request.reviewId) ?? null) : null }))
+  const shown = new Set(requested.flatMap((row) => (row.review ? [row.review.id] : [])))
+  const others = reviews.filter((review) => !shown.has(review.id) && review.state === 'open' && !reviewDone(review)).map((review) => ({ request: null, review }))
+  return [...requested, ...others]
 }

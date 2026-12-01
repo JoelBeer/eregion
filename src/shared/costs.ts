@@ -53,6 +53,8 @@ export interface CostReport {
   /** How many tickets match the search, listed or not. */
   matching: number
   forge: { chats: number; costUsd: number; tokens: number }
+  /** Agent reviews of PRs (Reviews). */
+  agentReviews: { runs: number; costUsd: number; tokens: number }
 }
 
 /** Spend and tokens over a stretch of time. Cursor runs add spend once Cursor's Admin API reports it. */

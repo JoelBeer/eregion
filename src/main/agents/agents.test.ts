@@ -5,11 +5,12 @@ import { describe, expect, it } from 'vitest'
 import { firstSentence, summariseTool, type AgentEvent } from '@shared/agent'
 import { NativeRunner } from '../runner/native'
 import { parseClaudeLine, parseCursorLine, parseCodexLine } from './parse'
-import { BLOCKED_COMMANDS, claudeArgs, startAgent, type AgentStartOptions, codexArgs } from './session'
+import { BLOCKED_COMMANDS, claudeArgs, startAgent, type AgentStartOptions, codexArgs, cursorArgs } from './session'
 import { BUILT_IN_CONNECTORS, customConnector } from '@shared/connectors'
 
 const CLAUDE = BUILT_IN_CONNECTORS[0]
 const CODEX = BUILT_IN_CONNECTORS[2]
+const CURSOR = BUILT_IN_CONNECTORS[1]
 
 const FAKE = ['node', resolve('src/main/testing/fake-claude.mjs')]
 
@@ -143,6 +144,16 @@ describe.skipIf(process.platform === 'win32')('AgentSession with a fake Claude C
     const outcome = await session.done
     expect(outcome.state).toBe('failed')
     expect(outcome.error).toBeTruthy()
+    // The reason is in the conversation too, not only in the outcome.
+    expect(session.events.at(-1)).toMatchObject({ kind: 'result', ok: false, text: outcome.error })
+  })
+})
+
+describe('Cursor', () => {
+  it('trusts the folder: with --force for stages, and read-only in ask mode for the Forge', () => {
+    const base = { connector: CURSOR, runner: new NativeRunner(), cwd: '/tmp', prompt: 'x', model: 'auto' } as const
+    expect(cursorArgs({ ...base, profile: 'build' }, 'Do it', null)).toEqual(['-p', '--output-format', 'stream-json', '--model', 'auto', '--force', 'Do it'])
+    expect(cursorArgs({ ...base, profile: 'chat' }, 'Why?', 'chat-1')).toEqual(['-p', '--output-format', 'stream-json', '--model', 'auto', '--trust', '--mode', 'ask', '--resume', 'chat-1', 'Why?'])
   })
 })
 

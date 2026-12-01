@@ -8,6 +8,7 @@ import type { EvidenceFile } from './proof'
 import type { DiffFileContents, RepoDiff, TicketDetail, TicketOutputs } from './ticketDetail'
 import type { NavLocation, NavSettings, NavStatus, NavSymbol, NavTextMatch, NavWorkspaceSymbol } from './nav'
 import type { InboxProject } from './inbox'
+import type { AgentReview } from './agentReview'
 import type { NewThread, PrCommentItem, RepoThreads, Review, ReviewEvent, ReviewRequest, ReviewSummary, StartReview } from './reviews'
 import type { Ticket, TicketCard } from './tickets'
 import type { AppInfo, ToolCheck } from './types'
@@ -157,6 +158,10 @@ export interface EregionApi {
   pullReview(reviewId: number): Promise<Review>
   /** Deletes the review's worktree; the PR itself isn't touched. */
   removeReview(reviewId: number): Promise<void>
+  /** Has a crew member (the first Reviewer when null) review the PR; its findings become drafts in your pending review. */
+  startAgentReview(reviewId: number, crewId: number | null): Promise<AgentReview>
+  /** The review's latest agent review, with its steps and findings; null when it hasn't had one. */
+  getAgentReview(reviewId: number): Promise<AgentReview | null>
   /** The GitHub PR threads of a diff (`ticket:<id>` or `review:<id>`), one entry per repo with a PR. With `markSeen`, comments after now won't count as new next time. */
   getThreads(subject: string, markSeen: boolean): Promise<RepoThreads[]>
   /** Adds a comment to your pending review: a draft only you see until you submit. */
@@ -448,6 +453,8 @@ export const API_METHODS = [
   'refreshReview',
   'pullReview',
   'removeReview',
+  'startAgentReview',
+  'getAgentReview',
   'getThreads',
   'addReviewThread',
   'replyToThread',
@@ -568,6 +575,7 @@ export type EregionEvent = { type: 'projects-changed' } | { type: 'project-chang
   | { type: 'github-changed' }
   | { type: 'forge-changed'; projectId: number }
   | { type: 'reviews-changed'; projectId: number }
+  | { type: 'agent-review-changed'; projectId: number; reviewId: number }
   | { type: 'nav-changed' }
   | { type: 'inbox-changed' }
   | { type: 'notice'; title: string; body: string }

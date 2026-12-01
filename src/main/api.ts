@@ -21,6 +21,7 @@ import { PipelineEngine } from './pipeline/engine'
 import { PipelineStore, TicketStore } from './pipeline/stores'
 import { backgroundErrorHandler, createTicketsApi, ticketDiffTargets } from './ticketsApi'
 import { GitHubReviews } from './integrations/githubReviews'
+import { AgentReviews } from './reviews/agentReviews'
 import { createReviewsApi } from './reviews/reviews'
 import { createNavApi } from './lsp/navApi'
 import { createFeedbackApi } from './feedback'
@@ -215,9 +216,12 @@ export function createBackend(db: Db, host: Host, options: BackendOptions = {}):
     ticketContext: (ticketId, folder) => ticketContext({ engine, tickets, workspaces, prs }, ticketId, folder)
   })
   const reviewsGitHub = options.githubReviews ?? new GitHubReviews()
+  const reviewStore = new ReviewStore(db)
+  let agentReviews: AgentReviews | null = null
   const { diffTargets, ...reviewsApi } = createReviewsApi({
     db,
-    store: new ReviewStore(db),
+    store: reviewStore,
+    agentBrief: (reviewId) => agentReviews?.brief(reviewId) ?? null,
     projects,
     tickets,
     prs,
@@ -227,6 +231,25 @@ export function createBackend(db: Db, host: Host, options: BackendOptions = {}):
     ticketTargets: (ticket) => ticketDiffTargets({ projects, workspaces, engine }, ticket),
     changed: (projectId) => host.emit({ type: 'reviews-changed', projectId })
   })
+  agentReviews = new AgentReviews({
+    db,
+    reviews: reviewStore,
+    projects,
+    crew,
+    agents,
+    workspaces,
+    runnerFor: projectRunnerFor,
+    github: reviewsGitHub,
+    userName: () => getSetting(db, 'user.name', host.userName ?? 'you'),
+    houseRules,
+    tooling: (project, repoPaths) => tooling.forRun(project, repoPaths, {}),
+    diff: (reviewId) => reviewsApi.getReviewDiff(reviewId),
+    changed: (review, listed = true) => {
+      host.emit({ type: 'agent-review-changed', projectId: review.projectId, reviewId: review.id })
+      if (listed) host.emit({ type: 'reviews-changed', projectId: review.projectId })
+    }
+  })
+  const agentReviewsService = agentReviews
   // Language servers for following the code in diffs; their index lives in ~/.eregion/lsp-cache in each runtime.
   const homes = new Map<string, Promise<string>>()
   const languageServers = new LanguageServers({
@@ -489,6 +512,8 @@ export function createBackend(db: Db, host: Host, options: BackendOptions = {}):
 
     ...ticketsApi,
     ...reviewsApi,
+    startAgentReview: (reviewId, crewId) => agentReviewsService.start(reviewId, crewId),
+    getAgentReview: (reviewId) => agentReviewsService.get(reviewId),
     ...navApi,
     ...feedbackApi,
     getSetting: async (key, fallback) => getSetting(db, key, fallback),

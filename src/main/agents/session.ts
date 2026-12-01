@@ -85,9 +85,15 @@ export function claudeArgs(options: AgentStartOptions): string[] {
   return args
 }
 
+/**
+ * `cursor-agent -p` refuses to start in a folder it hasn't been told to trust ("Workspace Trust Required") and exits.
+ * Stages pass --force, which trusts the folder and allows commands; the Forge passes --trust and Cursor's read-only
+ * ask mode instead.
+ */
 export function cursorArgs(options: AgentStartOptions, message: string, resume: string | null): string[] {
   const args = ['-p', '--output-format', 'stream-json', '--model', options.model]
-  if (options.profile !== 'chat') args.push('--force')
+  if (options.profile === 'chat') args.push('--trust', '--mode', 'ask')
+  else args.push('--force')
   if (resume) args.push('--resume', resume)
   return [...args, message]
 }
@@ -342,6 +348,11 @@ export class AgentSession extends EventEmitter {
 
   private finish(state: 'done' | 'failed' | 'stopped'): void {
     if (this.state === 'done' || this.state === 'failed' || this.state === 'stopped') return
+    // An agent that failed before saying why in its own output (it wouldn't start, or printed only to stderr) gets
+    // a failed result with the reason, so the conversation shows it and the run keeps it.
+    if (state === 'failed' && this.error && !this.events.some((event) => event.kind === 'result' && !event.ok)) {
+      this.record({ kind: 'result', ok: false, text: this.error, costUsd: null, usage: null, turns: 0 })
+    }
     this.setState(state)
     this.resolveDone({ state, sessionId: this.sessionId, lastText: this.lastText, costUsd: this.costUsd, usage: this.usage, error: state === 'failed' ? this.error : null })
   }

@@ -19,7 +19,7 @@ class FakeReviews extends GitHubReviews {
     return { url: `https://github.com/${githubRepo}/pull/${number}`, title: 'Add invoices', author: 'sam', baseRef: 'main', headRef: 'invoices', headSha: this.head, state: this.state }
   }
   override async activity(): Promise<PrActivity> {
-    return { state: this.state, headSha: this.head, viewer: 'joel', comments: this.comments }
+    return { state: this.state, headSha: this.head, viewer: 'joel', comments: this.comments, viewerSubmittedAt: null }
   }
   override async conversation(): Promise<PrConversation> {
     return { prId: 'PR_7', number: 7, url: 'https://github.com/o/app/pull/7', title: 'Add invoices', author: 'sam', body: '', state: this.state, headSha: this.head, baseRef: 'main', headRef: 'invoices', viewer: 'joel', pendingReviewId: null, threads: [], comments: [], reviews: [] }

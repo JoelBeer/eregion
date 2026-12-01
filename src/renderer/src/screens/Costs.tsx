@@ -147,6 +147,7 @@ export function Costs({ projectId }: { projectId: number }): ReactElement {
             <Total label="Tokens" value={formatTokens(data.totals.tokens)} note={`${data.totals.runs} ${data.totals.runs === 1 ? 'run' : 'runs'}`} />
             <Total label="Tickets" value={String(data.totals.tickets)} />
             <Total label="Forge chats" value={String(data.forge.chats)} note={data.forge.chats > 0 ? formatUsd(data.forge.costUsd) : undefined} />
+            {data.agentReviews.runs > 0 && <Total label="Agent reviews" value={String(data.agentReviews.runs)} note={formatUsd(data.agentReviews.costUsd)} />}
           </div>
           {data.totals.tickets === 0 ? (
             <span className="muted">No runs in this period.</span>

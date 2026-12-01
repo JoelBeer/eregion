@@ -175,3 +175,38 @@ export function symbolTrail(symbols: NavSymbol[], line: number): NavSymbol[] {
     level = inside.children
   }
 }
+
+/**
+ * Spots Shift pressed twice on its own (PhpStorm's Search Everywhere): two clean taps, each a press and release with
+ * no other key, the second released within `windowMs` of the first. Holding Shift, or Shift with another key
+ * (a capital letter, Shift-F12), doesn't count. Feed it every keydown and keyup; it says true on the second tap.
+ */
+export function doubleShift(windowMs = 400): (event: { type: 'keydown' | 'keyup'; key: string; repeat?: boolean }, at: number) => boolean {
+  let downAt: number | null = null
+  let lastTap: number | null = null
+  return (event, at) => {
+    if (event.key !== 'Shift') {
+      if (event.type === 'keydown') {
+        downAt = null
+        lastTap = null
+      }
+      return false
+    }
+    if (event.type === 'keydown') {
+      if (!event.repeat) downAt = at
+      return false
+    }
+    const clean = downAt !== null && at - downAt <= windowMs
+    downAt = null
+    if (!clean) {
+      lastTap = null
+      return false
+    }
+    if (lastTap !== null && at - lastTap <= windowMs) {
+      lastTap = null
+      return true
+    }
+    lastTap = at
+    return false
+  }
+}

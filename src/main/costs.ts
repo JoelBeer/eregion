@@ -24,7 +24,7 @@ interface Row {
 
 const SINCE: Record<CostPeriod, string | null> = { '7d': '-7 days', '30d': '-30 days', all: null }
 
-/** What a project's tickets and Forge chats cost over a period, from the usage each run reported. */
+/** What a project's tickets, Forge chats and agent reviews cost over a period, from the usage each run reported. */
 export function costReport(db: Db, projectId: number, period: CostPeriod, listing: CostListing = {}, options: { cursorCosts?: boolean } = {}): CostReport {
   const since = SINCE[period]
   const rows = db
@@ -34,7 +34,8 @@ export function costReport(db: Db, projectId: number, period: CostPeriod, listin
        FROM runs r
        LEFT JOIN tickets t ON t.id = r.ticket_id
        LEFT JOIN chats c ON c.id = r.chat_id
-       WHERE (t.project_id = @projectId OR c.project_id = @projectId)
+       LEFT JOIN reviews v ON v.id = r.review_id
+       WHERE (t.project_id = @projectId OR c.project_id = @projectId OR v.project_id = @projectId)
          AND (@since IS NULL OR r.started_at >= datetime('now', @since))
        ORDER BY r.id`
     )
@@ -43,6 +44,7 @@ export function costReport(db: Db, projectId: number, period: CostPeriod, listin
   const tickets = new Map<number, TicketCost>()
   const chats = new Set<number>()
   const forge = { chats: 0, costUsd: 0, tokens: 0 }
+  const agentReviews = { runs: 0, costUsd: 0, tokens: 0 }
   for (const row of rows) {
     const run: CostRun = {
       id: row.id,
@@ -67,6 +69,10 @@ export function costReport(db: Db, projectId: number, period: CostPeriod, listin
       chats.add(row.chat_id)
       forge.costUsd += run.costUsd ?? 0
       forge.tokens += run.tokens
+    } else {
+      agentReviews.runs += 1
+      agentReviews.costUsd += run.costUsd ?? 0
+      agentReviews.tokens += run.tokens
     }
   }
   forge.chats = chats.size
@@ -76,15 +82,16 @@ export function costReport(db: Db, projectId: number, period: CostPeriod, listin
   return {
     period,
     totals: {
-      costUsd: list.reduce((sum, ticket) => sum + ticket.costUsd, 0) + forge.costUsd,
-      tokens: list.reduce((sum, ticket) => sum + ticket.tokens, 0) + forge.tokens,
+      costUsd: list.reduce((sum, ticket) => sum + ticket.costUsd, 0) + forge.costUsd + agentReviews.costUsd,
+      tokens: list.reduce((sum, ticket) => sum + ticket.tokens, 0) + forge.tokens + agentReviews.tokens,
       tickets: list.length,
       forgeChats: forge.chats,
       runs: rows.length
     },
     tickets: matching.slice(0, Math.max(1, listing.limit ?? COST_PAGE)),
     matching: matching.length,
-    forge
+    forge,
+    agentReviews
   }
 }
 
@@ -99,7 +106,8 @@ export function usageSummary(db: Db, projectId: number, now: Date = new Date()):
        FROM runs r
        LEFT JOIN tickets t ON t.id = r.ticket_id
        LEFT JOIN chats c ON c.id = r.chat_id
-       WHERE (t.project_id = @projectId OR c.project_id = @projectId)
+       LEFT JOIN reviews v ON v.id = r.review_id
+       WHERE (t.project_id = @projectId OR c.project_id = @projectId OR v.project_id = @projectId)
          AND r.started_at >= datetime(@since)`
     )
     .all({ projectId, since: new Date(now.getFullYear(), now.getMonth(), 1).toISOString().replace('T', ' ').slice(0, 19) }) as Pick<Row, 'started_at' | 'tokens_in' | 'tokens_out' | 'tokens_cached' | 'cost_usd'>[]

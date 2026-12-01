@@ -1,3 +1,4 @@
+import type { AgentReviewBrief } from '@shared/agentReview'
 import type { EregionApi } from '@shared/api'
 import { parseDiffSubject, reviewSubject } from '@shared/diffReview'
 import type { Project, Repo } from '@shared/model'
@@ -50,6 +51,8 @@ export interface ReviewsDeps {
   ticketTargets(ticket: Ticket): Promise<DiffTarget[]>
   /** Called when a project's reviews change, so the Reviews screen refreshes. */
   changed(projectId: number): void
+  /** The latest agent review of a review, for the list. */
+  agentBrief?(reviewId: number): AgentReviewBrief | null
 }
 
 /** Where a PR lives, with the runner (as the project's GitHub account) and folder to run gh in. */
@@ -120,7 +123,7 @@ export function createReviewsApi(deps: ReviewsDeps): ReviewsApi & { diffTargets:
   const current = (where: PrPlace): Promise<PrConversation> => github.conversation(where.runner, where.cwd, where.githubRepo, where.number)
 
   const summarise = async (review: Review): Promise<ReviewSummary> => {
-    const summary: ReviewSummary = { ...review, newCommits: null, newComments: 0, checkError: null }
+    const summary: ReviewSummary = { ...review, newCommits: null, newComments: 0, checkError: null, submittedAt: null, agentReview: deps.agentBrief?.(review.id) ?? null }
     if (review.state !== 'open') return summary
     try {
       const project = projects.get(review.projectId)
@@ -134,6 +137,7 @@ export function createReviewsApi(deps: ReviewsDeps): ReviewsApi & { diffTargets:
         const activity = await github.activity(runner, cwd, link.githubRepo, link.number)
         remote = activity.headSha
         state = activity.state
+        summary.submittedAt = activity.viewerSubmittedAt
         const seenAt = store.seen(reviewSubject(review.id))
         summary.newComments = activity.comments.filter((comment) => isNewComment({ ...comment, pending: false }, activity.viewer, seenAt)).length
       } else {

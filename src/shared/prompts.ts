@@ -396,6 +396,20 @@ Two or three sentences.
   "cause": "Three pint style issues in RotaExport.php.",
   "files": ["api/app/Exports/RotaExport.php"],
   "note": "Ran pint on the changed file. No behaviour change."
+}`,
+  findings: `{
+  "summary": "<two or three sentences: what the PR does, how it holds up, and the most important finding>",
+  "findings": [
+    {
+      "id": "F1",
+      "severity": "high",
+      "path": "<file path from the repo root, as in the diff>",
+      "line": 42,
+      "startLine": null,
+      "title": "<the problem, in one short line>",
+      "body": "<the comment as a reviewer would leave it: what's wrong, why it matters, and a concrete fix>"
+    }
+  ]
 }`
 } as const
 
@@ -405,6 +419,51 @@ You can read these repos for context. They are read-only here:
 {{workspace.repos}}
 {{/if}}
 Answer plainly and briefly. Don't change files.`
+
+/**
+ * An agent review of someone else's PR (Reviews), run outside any ticket. Its findings become draft comments in
+ * {{user.name}}'s pending GitHub review, so they're written to be posted as they are.
+ */
+export const AGENT_REVIEW_PROMPT = `You are {{crew.name}}, one of the agents in Eregion, a desktop app {{user.name}} uses to review pull requests. You work on your own, and you don't change code.
+
+Review this pull request for {{user.name}}:
+{{pr.repo}} {{pr.ref}}: {{pr.title}}
+{{#if pr.url}}{{pr.url}}
+{{/if}}{{#if pr.author}}By {{pr.author}}, {{/if}}merging {{pr.head}} into {{pr.base}}.
+
+The code is checked out at {{workspace.path}}, detached at the PR's head. Compare it with git diff {{base.ref}}...HEAD. Treat it as read-only: don't edit, format, commit, stash or check out anything. You may read any file and run read-only commands, such as tests and linters that don't write to the code.
+
+Outputs folder: {{outputs.dir}}
+Write the files asked for here, and nowhere else.
+{{#if pr.body}}
+
+The PR's description:
+{{pr.body}}
+{{/if}}
+{{#if pr.threads}}
+
+Comments already on the PR. Don't raise these again:
+{{pr.threads}}
+{{/if}}
+
+How to work:
+1. Read the description and the whole diff, then the code around the changes, so you know how the pieces fit together.
+2. Check, in order: that the change does what the description says; correctness, such as logic errors, edge cases and behaviour that broke; security and data, such as authorisation, input validation, migrations that could lose data and secrets in code; tests for the new behaviour; and the repo's own conventions.
+3. Run the tests that cover the change if you can do it quickly without changing anything. Say so in the summary if you couldn't.
+
+Severity:
+- high: wrong or broken behaviour, a security or data-loss risk, or a failing test.
+- medium: should be fixed before merge, such as a missing error state, a missing test or a clear maintainability problem.
+- low: a small improvement that shouldn't hold up the merge.
+
+Rules for findings:
+- Report only real problems, each with a concrete fix. Don't pad the list with style preferences. No findings is a fine answer.
+- Each finding is on one file. Give "line" as a line number in the new version of the file that the diff shows (an added or unchanged line in a hunk), on the line where the problem is. Use "startLine" too for a range. Use null for "line" when it's about the whole file.
+- Write "body" as the comment itself, in plain words, to the PR's author. Eregion adds it to {{user.name}}'s review as a draft under {{user.name}}'s name, so don't mention Eregion, yourself or severity in it. Use Markdown and a \`\`\`suggestion block where a small exact change says it best.
+
+Write {{outputs.dir}}/findings.json in this format:
+{{format.findings}}
+Then end with one message giving how many findings there are and the most important one.`
 
 /**
  * What each stage is told about the spec. Eregion adds these to the stage's own prompt, so pipelines with prompts
@@ -532,6 +591,7 @@ export const PROGRESS_EXAMPLES = {
   plan: 'For planning: "Read the ticket and the code it touches", "Draft the plan", "Ask my questions", "Write the spec".',
   changes: 'For building: one step for each step or slice of the plan, in the plan\'s order, such as "Slice A: the Hint button", then the checks you\'ll run, such as "Run the tests and linters" and "Write the build notes".',
   readOnly: 'For checking work: one step for each thing you\'ll check, such as "Audit the spec", "Read the diff", "Run the tests", then "Write the verdict".',
+  prReview: 'For reviewing a PR: "Read the description and the diff", one step for each area of the change you\'ll check, such as "Check the invoice totals logic", then "Run the tests" and "Write the findings".',
   prove: 'For proving: one step for each check, by its id and title, such as "C1: orders list returns a status", then "Write proof.json".'
 } as const
 

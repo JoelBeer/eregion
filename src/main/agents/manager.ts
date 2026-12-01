@@ -8,6 +8,7 @@ import { startAgent, type AgentSession, type AgentStartOptions, type PermissionP
 export interface StartRun {
   ticketId?: number | null
   chatId?: number | null
+  reviewId?: number | null
   stage: string
   loop?: number
   crew: CrewMember
@@ -86,7 +87,7 @@ export class AgentManager {
   start(request: StartRun): { runId: number; done: Promise<SessionOutcome> } {
     const connector = this.connector(request.crew.adapter)
     // A Forge Visitor has no crew record (id 0).
-    const run = this.runs.create({ ticketId: request.ticketId, chatId: request.chatId, stage: request.stage, crewId: request.crew.id > 0 ? request.crew.id : null, adapter: request.crew.adapter, model: request.crew.model, loop: request.loop })
+    const run = this.runs.create({ ticketId: request.ticketId, chatId: request.chatId, reviewId: request.reviewId, stage: request.stage, crewId: request.crew.id > 0 ? request.crew.id : null, adapter: request.crew.adapter, model: request.crew.model, loop: request.loop })
     const options: AgentStartOptions = {
       connector,
       runner: request.runner,

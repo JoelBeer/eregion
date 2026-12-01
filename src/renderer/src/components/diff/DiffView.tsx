@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { diffGroups, groupsOrder } from '@shared/diffReview'
-import { isAbsolutePath, modelUri, symbolTrail, type NavStatus, type NavSymbol } from '@shared/nav'
+import { doubleShift, isAbsolutePath, modelUri, symbolTrail, type NavStatus, type NavSymbol } from '@shared/nav'
 import { hunkLines, threadPlacement, type ReviewThread } from '@shared/reviews'
 import type { DiffFile, DiffFileContents, RepoDiff, ViewedState } from '@shared/ticketDetail'
 import { errorMessage } from '../../hooks'
@@ -10,7 +10,7 @@ import { AllFiles } from './AllFiles'
 import { useResizable } from './resize'
 import type { DiffControls, Reveal } from './MonacoDiff'
 import { setNavigator } from './navigator'
-import { QuickOpen } from './QuickOpen'
+import { QuickOpen, type QuickOpenMode } from './QuickOpen'
 import type { ReviewLayer, Zone } from './reviewLayer'
 import { Composer, ThreadCard, threadActions, type ThreadsModel } from './threads'
 
@@ -108,7 +108,7 @@ function statusText(status: NavStatus): string {
     case 'indexing':
       return status.percent !== null ? `${name} is indexing… ${Math.round(status.percent)}%` : `${name} is indexing…`
     case 'ready':
-      return `${name} is ready: ${MOD}click to go to a definition, Shift-F12 for usages, Alt-F12 to peek.`
+      return `${name} is ready: ${MOD}click to go to a definition, Shift-F12 for usages, Alt-F12 to peek, Shift twice to search everywhere.`
     case 'failed':
       return `${name} stopped: ${status.message ?? 'no reason given'}`
   }
@@ -149,7 +149,7 @@ export function DiffView({ subject, repos, threads, aside, asideLabel = 'Convers
   const [fileTexts, setFileTexts] = useState<Map<string, { text: string; language: string } | Error>>(new Map())
   const [reveal, setReveal] = useState<Reveal | null>(null)
   const [leftTab, setLeftTab] = useState<'changed' | 'all'>('changed')
-  const [quickOpen, setQuickOpen] = useState<'files' | 'symbols' | null>(null)
+  const [quickOpen, setQuickOpen] = useState<QuickOpenMode | null>(null)
   const [navStatus, setNavStatus] = useState<Map<string, NavStatus>>(new Map())
   const [notice, setNotice] = useState<string | null>(null)
   const [cursor, setCursor] = useState(1)
@@ -386,6 +386,22 @@ export function DiffView({ subject, repos, threads, aside, asideLabel = 'Convers
     return () => window.removeEventListener('keydown', onKey, true)
   }, [step])
 
+  // Shift twice, on its own, opens Search everywhere (as in PhpStorm), from the diff or the editor but not from a
+  // box you're typing in.
+  useEffect(() => {
+    const spot = doubleShift()
+    const onKey = (event: KeyboardEvent): void => {
+      if (typing(event.target)) return
+      if (spot({ type: event.type as 'keydown' | 'keyup', key: event.key, repeat: event.repeat }, event.timeStamp)) setQuickOpen('everywhere')
+    }
+    window.addEventListener('keydown', onKey, true)
+    window.addEventListener('keyup', onKey, true)
+    return () => {
+      window.removeEventListener('keydown', onKey, true)
+      window.removeEventListener('keyup', onKey, true)
+    }
+  }, [])
+
   // An unchanged file's text, when browsing.
   const browsingKey = browsing ? fileKey(browsing.repo, browsing.path) : null
   useEffect(() => {
@@ -584,7 +600,7 @@ export function DiffView({ subject, repos, threads, aside, asideLabel = 'Convers
             →
           </button>
         </div>
-        <button type="button" className="er-btn er-btn-sm er-btn-ghost" onClick={() => setQuickOpen('files')} title={`${MOD}P`}>
+        <button type="button" className="er-btn er-btn-sm er-btn-ghost" onClick={() => setQuickOpen('files')} title={`${MOD}P. Shift twice searches files and symbols together`}>
           Go to file
         </button>
         <button type="button" className="er-btn er-btn-sm er-btn-ghost" onClick={() => setQuickOpen('symbols')} title={`${MOD}T`}>

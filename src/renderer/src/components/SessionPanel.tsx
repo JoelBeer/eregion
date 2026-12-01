@@ -1,11 +1,10 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactElement, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactElement, type ReactNode } from 'react'
 import type { AgentEvent } from '@shared/agent'
 import { conversationBlocks, describeTools, stepTitle, type ConversationBlock, type ToolCall } from '@shared/conversation'
 import { agentName, useConnectors } from '../agents'
 import type { CrewMember, RunView } from '@shared/runs'
 import { NavIcon } from './icons'
 import { Markdown } from './Markdown'
-import { SkimToggle } from '../skim'
 import { useTheme } from '../theme'
 import { CrewAvatar } from './RobotAvatar'
 import { Chip } from './ui'
@@ -203,12 +202,51 @@ function Working({ name, lastAt }: { name: string; lastAt: number }): ReactEleme
   )
 }
 
+/** The nearest ancestor that scrolls: the screen's own scroll area, or null for the window. */
+function scrollParent(element: HTMLElement): HTMLElement | null {
+  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+    if (/(auto|scroll)/.test(getComputedStyle(parent).overflowY)) return parent
+  }
+  return null
+}
+
+/**
+ * The conversation box's height: down to the bottom of the screen from where it sits, so the page doesn't grow as
+ * the agent talks, and never under `min`. A box that starts too low for that fills the screen once you scroll to it.
+ * Measured again when the window or what's above it changes size.
+ */
+function useFillHeight(ref: { current: HTMLElement | null }, min: number): number {
+  const [height, setHeight] = useState(min)
+  useLayoutEffect(() => {
+    const element = ref.current
+    if (!element) return
+    const parent = scrollParent(element)
+    const gap = 24
+    const measure = (): void => {
+      const area = parent ? parent.getBoundingClientRect() : { top: 0, height: window.innerHeight }
+      const top = element.getBoundingClientRect().top - area.top + (parent ? parent.scrollTop : window.scrollY)
+      const fits = area.height - top - gap
+      setHeight(Math.round(fits >= min ? fits : Math.max(min, area.height - 2 * gap)))
+    }
+    measure()
+    window.addEventListener('resize', measure)
+    const observer = new ResizeObserver(measure)
+    if (parent?.firstElementChild) observer.observe(parent.firstElementChild)
+    return () => {
+      window.removeEventListener('resize', measure)
+      observer.disconnect()
+    }
+  }, [ref, min])
+  return height
+}
+
 export interface SessionPanelProps {
   crew: CrewMember | undefined
   view: RunView | null
   stageLabel: string
   path?: string
   placeholder?: ReactNode
+  /** The box fills the screen below where it sits, but is never shorter than this. */
   minHeight?: number
   /** Events from earlier runs of the same conversation (a Forge chat that was resumed). */
   history?: AgentEvent[]
@@ -218,20 +256,26 @@ export interface SessionPanelProps {
   sendHint?: string
   /** Skills you've allowed, offered by the / button. */
   skills?: string[]
-  /** Shown at the end of the conversation, after the agent's last words: the planner's question cards. */
+  /** Pinned under the conversation, above the steps and the message box: the planner's question cards. */
   footer?: ReactNode
-  /** Puts this text in the message box and the cursor after it (Discuss this on a question card). The AT command has been deprecated. Please use schtasks.exe instead.
-
-The binding handle is invalid. makes each request new. */
+  /** Pinned under the conversation, just above the message box, so it stays in view as the agent works: its steps. */
+  dock?: ReactNode
+  /** Puts this text in the message box and the cursor after it (Discuss this on a question card). `at` makes each request new. */
   prefill?: { text: string; at: number }
 }
 
-export function SessionPanel({ crew, view, stageLabel, path, placeholder, minHeight = 420, history, onSend, sendHint, skills, footer, prefill }: SessionPanelProps): ReactElement {
+export function SessionPanel({ crew, view, stageLabel, path, placeholder, minHeight = 480, history, onSend, sendHint, skills, footer, dock, prefill }: SessionPanelProps): ReactElement {
   const [draft, setDraft] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
   const [picking, setPicking] = useState(false)
   const body = useRef<HTMLDivElement>(null)
+  const box = useRef<HTMLElement>(null)
+  const height = useFillHeight(box, minHeight)
+  // Whether you're at the end of the conversation: new messages keep you there, but don't pull you down from
+  // something you scrolled up to read.
+  const atEnd = useRef(true)
+  const [behind, setBehind] = useState(false)
   const live = view?.state === 'running' || view?.state === 'waiting'
   const name = crew?.name ?? 'Agent'
   const events = [...(history ?? []), ...(view?.events ?? [])]
@@ -244,10 +288,35 @@ export function SessionPanel({ crew, view, stageLabel, path, placeholder, minHei
   const callRunning = Boolean(lastGroup && (lastGroup.kind === 'say' || lastGroup.kind === 'tools') && lastGroup.tools.some((call) => !call.result && liveCall(call)))
   const [lastAt, setLastAt] = useState(() => Date.now())
 
+  const toEnd = useCallback((smooth = false) => {
+    body.current?.scrollTo({ top: body.current.scrollHeight, behavior: smooth ? 'smooth' : 'auto' })
+    atEnd.current = true
+    setBehind(false)
+  }, [])
+
   useEffect(() => {
     setLastAt(Date.now())
-    body.current?.scrollTo({ top: body.current.scrollHeight })
-  }, [events.length])
+    if (atEnd.current) toEnd()
+    else setBehind(true)
+  }, [events.length, toEnd])
+
+  // The conversation's room changes as the pinned parts come and go (a question card, the full list of steps).
+  useEffect(() => {
+    const element = body.current
+    if (!element) return
+    const observer = new ResizeObserver(() => {
+      if (atEnd.current) element.scrollTop = element.scrollHeight
+    })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+
+  const onScroll = (): void => {
+    const element = body.current
+    if (!element) return
+    atEnd.current = element.scrollHeight - element.scrollTop - element.clientHeight < 40
+    if (atEnd.current) setBehind(false)
+  }
 
   const [dictated, setDictated] = useState(false)
   const input = useRef<HTMLTextAreaElement>(null)
@@ -339,22 +408,27 @@ export function SessionPanel({ crew, view, stageLabel, path, placeholder, minHei
             : `Messages wait until ${name}'s current run ends`
 
   return (
-    <section className="er-chat" aria-label={`${name}'s session`} style={{ width: '100%' }}>
+    <section ref={box} className="er-chat" aria-label={`${name}'s session`} style={{ width: '100%', height }}>
       <div className="er-chat-head">
         <CrewAvatar member={crew} size={26} onDark={theme === 'dark'} />
         <span className="er-chat-name">{name}</span>
         <span className="er-chat-dim">{[crew ? agentName(connectors, crew.adapter) : null, view?.run.model ?? crew?.model].filter(Boolean).join(' · ')}</span>
         <Chip tone="info">{stageLabel}</Chip>
         {path && <span className="er-chat-path">{path}</span>}
-        <span style={{ marginLeft: path ? 0 : 'auto' }}>
-          <SkimToggle />
-        </span>
       </div>
-      <div ref={body} className="er-chat-body" style={{ minHeight, maxHeight: footer ? undefined : 640, overflowY: 'auto' }}>
-        {events.length > 0 ? renderBlocks(blocks, liveCall) : placeholder}
-        {running && !callRunning && <Working name={name} lastAt={lastAt} />}
-        {footer}
+      <div className="er-chat-scroll">
+        <div ref={body} className="er-chat-body" onScroll={onScroll}>
+          {events.length > 0 ? renderBlocks(blocks, liveCall) : placeholder}
+          {running && !callRunning && <Working name={name} lastAt={lastAt} />}
+        </div>
+        {behind && (
+          <button type="button" className="er-btn er-btn-sm er-chat-latest" onClick={() => toEnd(true)}>
+            ↓ Jump to latest
+          </button>
+        )}
       </div>
+      {footer && <div className="er-chat-pinned">{footer}</div>}
+      {dock && <div className="er-chat-dock">{dock}</div>}
       <DictationStatus dictation={dictation} finishHint={`Click the mic, or let go of ${HOLD_TO_TALK}, to finish`} />
       <div className="er-chat-foot">
         {voice.settings.engine === 'whisper' && (

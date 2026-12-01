@@ -5,6 +5,7 @@ import { DiffView } from '../../components/diff/DiffView'
 import { ConversationPanel, useThreads } from '../../components/diff/threads'
 import { errorMessage, useAction, useQuery } from '../../hooks'
 import { href, navigate } from '../../router'
+import { AgentReviewPanel } from './AgentReviewPanel'
 import { updatedLabel } from './Reviews'
 
 /**
@@ -20,6 +21,9 @@ export function ReviewScreen({ projectId, reviewId }: { projectId: number; revie
   const [status, setStatus] = useState<ReviewSummary | null>(null)
   const [statusError, setStatusError] = useState<string | null>(null)
   const [openFile, setOpenFile] = useState<{ repo: string; path: string; at: number } | null>(null)
+  const [openThread, setOpenThread] = useState<string | null>(null)
+  const reloadThreads = threads.reload
+  const draftsAdded = useCallback(() => void reloadThreads(), [reloadThreads])
   const [confirmRemove, setConfirmRemove] = useState(false)
 
   // Checks GitHub for new pushes and the PR's state: now, every 2 minutes, and when the window gets focus.
@@ -122,6 +126,13 @@ export function ReviewScreen({ projectId, reviewId }: { projectId: number; revie
         </span>
       )}
 
+      <AgentReviewPanel
+        review={current}
+        onOpenThread={(threadId) => setOpenThread(threadId)}
+        onOpenFile={(path) => setOpenFile({ repo: current.repo, path, at: Date.now() })}
+        onDraftsAdded={draftsAdded}
+      />
+
       {diff.error && <span className="error-text">{diff.error}</span>}
       {!diff.data && !diff.error && <span className="muted">Loading the diff…</span>}
       {diff.data && (
@@ -132,6 +143,7 @@ export function ReviewScreen({ projectId, reviewId }: { projectId: number; revie
           aside={isPr ? <ConversationPanel model={threads} onOpenThread={(repo, path) => setOpenFile({ repo, path, at: Date.now() })} /> : undefined}
           asideLabel="Conversation"
           openFile={openFile}
+          openThread={openThread}
         />
       )}
     </main>
