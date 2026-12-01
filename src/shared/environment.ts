@@ -46,6 +46,30 @@ export interface Environment {
   services: EnvironmentService[]
 }
 
+export type EnvironmentLight = 'green' | 'amber' | 'red'
+
+/**
+ * The environment's state as one light. Green: set up, and every service is running. Amber: something is on its
+ * way (setting up, tearing down, a service starting) or only some services are running. Red: nothing is running,
+ * or setup or a service failed.
+ */
+export function environmentLight(environment: Environment | null): { light: EnvironmentLight; label: string } {
+  if (!environment || environment.phase === 'torn-down') return { light: 'red', label: 'Not running' }
+  if (environment.phase === 'failed') return { light: 'red', label: 'Setup failed' }
+  if (environment.phase === 'teardown-failed') return { light: 'red', label: 'Teardown failed' }
+  if (environment.phase === 'setting-up') return { light: 'amber', label: 'Setting up' }
+  if (environment.phase === 'tearing-down') return { light: 'amber', label: 'Tearing down' }
+  const states = environment.services.map((service) => service.state)
+  const failed = states.filter((state) => state === 'failed').length
+  if (failed > 0) return { light: 'red', label: failed === 1 ? 'A service failed' : `${failed} services failed` }
+  if (states.includes('starting')) return { light: 'amber', label: 'Services starting' }
+  const ready = states.filter((state) => state === 'ready').length
+  if (states.length === 0) return { light: 'green', label: 'Set up' }
+  if (ready === 0) return { light: 'red', label: 'Services stopped' }
+  if (ready < states.length) return { light: 'amber', label: `${ready} of ${states.length} services running` }
+  return { light: 'green', label: 'Running' }
+}
+
 export function serviceKey(environmentKey: string, repoName: string, serviceName: string): string {
   return `${environmentKey}|${repoName}|${serviceName}`
 }

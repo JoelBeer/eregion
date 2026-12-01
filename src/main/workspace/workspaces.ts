@@ -220,10 +220,14 @@ export class Workspaces {
   }
 
   private serviceSnapshot(environment: Environment): void {
-    environment.services = this.services.list(`${environment.key}|`).map((service: RunningService) => {
+    const live = this.services.list(`${environment.key}|`).map((service: RunningService) => {
       const [, repoName, name] = service.key.split('|')
       return { repoName, name, state: service.state, openUrl: service.openUrl, log: service.log.slice(-40) }
     })
+    const same = (a: { repoName: string; name: string }, b: { repoName: string; name: string }): boolean => a.repoName === b.repoName && a.name === b.name
+    // A service that has been stopped stays in the list as stopped, so the ticket still shows what it has.
+    const kept = environment.services.map((old) => live.find((item) => same(item, old)) ?? { ...old, state: 'stopped' as const })
+    environment.services = [...kept, ...live.filter((item) => !kept.some((old) => same(item, old)))]
   }
 
   /**

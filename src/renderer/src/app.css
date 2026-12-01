@@ -1159,3 +1159,90 @@ button.er-turn-dot:focus-visible {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Ticket tabs with the environment light at the far end. */
+.er-tabs-row {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--border-200, #d5dce6);
+}
+.er-tabs-row > .er-tabs {
+  flex: 1;
+  min-width: 0;
+  border-bottom: none;
+  margin-bottom: -1px;
+}
+.er-env {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+}
+.er-env-light {
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: none;
+  color: var(--ink-900);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.er-env-light:hover,
+.er-env-light[aria-expanded='true'] {
+  background: var(--surface-25, #f7f8fb);
+  border-color: var(--border-200, #d5dce6);
+}
+.er-env-light:focus-visible {
+  outline: 2px solid var(--primary-600);
+  outline-offset: 2px;
+}
+.er-env-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--red-700, #b42318);
+}
+.er-env-dot.green {
+  background: var(--green-600, #1e9e62);
+}
+.er-env-dot.amber {
+  background: var(--amber-400, #f2c46d);
+  box-shadow: 0 0 0 1px var(--amber-800, #92400e);
+  animation: er-env-pulse 1.4s ease-in-out infinite;
+}
+@keyframes er-env-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .er-env-dot.amber {
+    animation: none;
+  }
+}
+.er-env-pop {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 30;
+  width: min(460px, calc(100vw - 48px));
+  max-height: 70vh;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--border-200, #d5dce6);
+  border-radius: 12px;
+  background: var(--surface-0, #fff);
+  box-shadow: 0 12px 32px rgba(10, 30, 50, 0.18);
+  font-size: 14px;
+}

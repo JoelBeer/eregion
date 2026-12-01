@@ -1,12 +1,9 @@
 import { useState, type ReactElement } from 'react'
 import { editorName, type OpenedInEditor } from '@shared/editors'
-import type { Environment } from '@shared/environment'
 import type { StageConfig } from '@shared/pipeline'
 import type { CrewMember } from '@shared/runs'
 import type { TicketOutputs } from '@shared/ticketDetail'
 import type { Ticket } from '@shared/tickets'
-import { ServiceRows, StepRows } from '../../components/EnvironmentView'
-import { StatusPill } from '../../components/ui'
 import { useAction, useQuery } from '../../hooks'
 import { href } from '../../router'
 import { ProofCards, proofSummary } from './Proof'
@@ -256,64 +253,6 @@ export function StopBanner({ ticket, crew }: { ticket: Ticket; crew: CrewMember 
         )}
       </div>
       {error && <span className="error-text">{error}</span>}
-    </section>
-  )
-}
-
-export function EnvironmentPanel({ ticket, environment, repoNames }: { ticket: Ticket; environment: Environment | null; repoNames: string[] }): ReactElement | null {
-  const start = useAction(() => window.eregion.startServices(ticket.id))
-  const stop = useAction(() => window.eregion.stopServices(ticket.id))
-  const update = useAction(() => window.eregion.updateFromBase(ticket.id))
-  const project = useQuery(() => window.eregion.getProject(ticket.projectId), [ticket.projectId]).data
-  if (ticket.slot === null) return null
-  const running = environment?.services.some((service) => service.state === 'ready' || service.state === 'starting')
-  const bases = [...new Set((project?.repos ?? []).map((repo) => repo.defaultBranch))]
-  const agentWorking = ticket.status === 'running' && ticket.currentRunId !== null
-  return (
-    <section aria-label="Environment" className="panel">
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-        <h2 style={{ fontSize: 17 }}>Environment</h2>
-        <StatusPill status="neutral">Slot {ticket.slot}</StatusPill>
-        {environment?.phase === 'setting-up' && <StatusPill status="running">Setting up</StatusPill>}
-        <div style={{ flex: 1 }} />
-        <button
-          type="button"
-          className="er-btn er-btn-sm er-btn-ghost"
-          title="Merge the latest base branch into this ticket's branch, then run setup and start the services again"
-          onClick={() => void update.run()}
-          disabled={update.pending || agentWorking || environment?.phase === 'setting-up'}
-        >
-          {update.pending ? 'Updating…' : `Update from ${bases.length === 1 ? bases[0] : 'base branches'}`}
-        </button>
-        {running ? (
-          <button type="button" className="er-btn er-btn-sm" onClick={() => void stop.run()} disabled={stop.pending}>
-            Stop services
-          </button>
-        ) : (
-          <button type="button" className="er-btn er-btn-sm" onClick={() => void start.run()} disabled={start.pending || environment?.phase === 'setting-up'}>
-            Start services
-          </button>
-        )}
-      </div>
-      {environment && Object.keys(environment.values).length > 0 && (
-        <span className="mono muted" style={{ fontSize: 13 }}>
-          {Object.entries(environment.values)
-            .map(([name, value]) => `${name} = ${value}`)
-            .join(' · ')}
-        </span>
-      )}
-      {environment &&
-        (environment.phase === 'setting-up' || environment.phase === 'failed') &&
-        environment.repos.map((repo) => (
-          <div key={repo.name} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <span className="label">Setting up {repo.name}</span>
-            <StepRows steps={repo.steps} />
-          </div>
-        ))}
-      {environment?.error && <span className="error-text">{environment.error}</span>}
-      {environment ? <ServiceRows environment={environment} /> :<span className="muted">Services aren't running since Eregion started. Start them to use the app.</span>}
-      <OpenInEditor ticketId={ticket.id} repos={repoNames} />
-      {(start.error || stop.error || update.error) && <span className="error-text">{start.error ?? stop.error ?? update.error}</span>}
     </section>
   )
 }

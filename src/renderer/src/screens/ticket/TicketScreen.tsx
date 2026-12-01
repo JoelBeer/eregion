@@ -19,7 +19,8 @@ import { useAction } from '../../hooks'
 import { href, navigate, type TicketTab } from '../../router'
 import { useCrew } from '../Board'
 import { SkimToggle } from '../../skim'
-import { EnvironmentPanel, OpenFileButton, ReviewDecision, Severity, StopBanner } from './panels'
+import { EnvironmentLight, EnvironmentSetup } from './Environment'
+import { OpenFileButton, ReviewDecision, Severity, StopBanner } from './panels'
 import { PlanFlow } from './PlanFlow'
 import { ProofCards, proofSummary } from './Proof'
 import { RunSteps } from './RunSteps'
@@ -354,7 +355,8 @@ function LogTab({ detail, crew }: { detail: TicketDetail; crew: CrewMember[] }):
 export function TicketScreen({ projectId, ticketId, tab, thread = null }: { projectId: number; ticketId: number; tab: TicketTab; thread?: string | null }): ReactElement {
   const { detail, outputs, error } = useTicket(ticketId)
   const crew = useCrew()
-  const [selectedRun, setSelectedRun] = useState<number | null>(null)
+  // What the Conversation tab shows: a run you picked, the current stage's own screen, or (null) wherever the ticket is.
+  const [selected, setSelected] = useState<number | 'stage' | null>(null)
   const start = useAction(() => window.eregion.startTicket(ticketId))
   const stopRun = useAction(() => window.eregion.stopTicketRun(ticketId))
   const pause = useAction(() => window.eregion.pauseTicket(ticketId))
@@ -371,8 +373,13 @@ export function TicketScreen({ projectId, ticketId, tab, thread = null }: { proj
     if (window.confirm('Reset this ticket to Plan? Every run since the plan was approved is removed from the ticket (Costs still counts them), the code they wrote and the ticket branch are deleted, and the plan waits for your approval again.')) await window.eregion.resetToPlan(ticketId)
   })
   const ticket = detail?.card.ticket
+  const lastRun = detail?.runs.at(-1)
+  // The current stage has a screen of its own while no run of it is the latest: Watch CI, which mostly waits, and a
+  // stage whose environment is still being set up.
+  const stageHasOwnScreen = Boolean(ticket && ticket.stage !== 'backlog' && ticket.stage !== 'done' && ticket.currentRunId === null && lastRun && lastRun.stage !== ticket.stage)
+  const onStage = selected === 'stage' || (selected === null && stageHasOwnScreen)
   // A finished ticket opens on its summary; its runs stay one click away.
-  const runId = selectedRun ?? ticket?.currentRunId ?? (ticket?.stage === 'done' ? null : (detail?.runs.at(-1)?.id ?? null))
+  const runId = onStage ? null : typeof selected === 'number' ? selected : (ticket?.currentRunId ?? (ticket?.stage === 'done' ? null : (lastRun?.id ?? null)))
   const view = useRun(runId)
   const prs = usePrs(ticketId)
   // Opening the card asks GitHub about its PRs again (merge state, and replies on comments Build has dealt with).
@@ -385,7 +392,7 @@ export function TicketScreen({ projectId, ticketId, tab, thread = null }: { proj
     return wanted === null ? null : wanted.split(',').filter(Boolean)
   })
 
-  useEffect(() => setSelectedRun(null), [ticket?.currentRunId])
+  useEffect(() => setSelected(null), [ticket?.currentRunId, ticket?.stage])
 
   if (error) return <main style={{ padding: 28 }} className="error-text">{error}</main>
   if (!detail || !ticket) return <main style={{ padding: 28 }} className="muted">Loading…</main>
@@ -413,6 +420,13 @@ export function TicketScreen({ projectId, ticketId, tab, thread = null }: { proj
   const builder = crewForStage(nextStage ?? undefined, crew)
   // The stage's own list of steps sits above its conversation, while you're looking at that stage's latest run.
   const stepsShown = Boolean(outputs?.progress && stage && viewedRun && viewedRun.stage === stage.id && viewedRun.id === detail.runs.at(-1)?.id)
+  // The current stage's own panels (its decision, its PRs, its checks) show only while you're looking at that stage,
+  // not while you look back at an earlier run.
+  const viewingCurrent = onStage || (Boolean(stage) && viewedRun?.stage === stage?.id && viewedRun?.id === lastRun?.id)
+  const stageCrew = crewForStage(stage, crew)
+  // Before a stage's agent starts, its screen is the environment being set up for it.
+  const envPhase = detail.environment?.phase
+  const settingUp = onStage && stage?.workspace === 'ticket-worktrees' && stage.kind !== 'ci' && (ticket.status === 'running' || envPhase === 'setting-up' || envPhase === 'failed')
   const session = (extras: { footer?: ReactNode; prefill?: { text: string; at: number } } = {}): ReactNode =>
     (ticket.stage !== 'done' || runId !== null) && (
       <>
@@ -526,32 +540,44 @@ export function TicketScreen({ projectId, ticketId, tab, thread = null }: { proj
 
       {ticket.stage !== 'backlog' && (
         <>
-          <div role="tablist" className="er-tabs" aria-label="Ticket sections">
-            {tabs.map((item) => (
-              <a key={item.id} role="tab" aria-selected={item.id === tab} className={`er-tab${item.id === tab ? ' er-tab-selected' : ''}`} href={href({ name: 'ticket', projectId, ticketId, tab: item.id })}>
-                {item.label}
-              </a>
-            ))}
+          <div className="er-tabs-row">
+            <div role="tablist" className="er-tabs" aria-label="Ticket sections">
+              {tabs.map((item) => (
+                <a key={item.id} role="tab" aria-selected={item.id === tab} className={`er-tab${item.id === tab ? ' er-tab-selected' : ''}`} href={href({ name: 'ticket', projectId, ticketId, tab: item.id })}>
+                  {item.label}
+                </a>
+              ))}
+            </div>
+            <EnvironmentLight ticket={ticket} environment={detail.environment} repoNames={ticket.affectedRepos} />
           </div>
 
           {tab === 'conversation' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-              {(detail.runs.length > 1 || (ticket.stage === 'done' && detail.runs.length > 0)) && (
+              {(detail.runs.length + (stageHasOwnScreen ? 1 : 0) > 1 || (ticket.stage === 'done' && detail.runs.length > 0)) && (
                 <div role="group" aria-label="Runs" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                   {detail.runs.map((run, index) => {
                     const label = runLabel(run, detail.stages, crew)
                     // A stage started again keeps its pass number, so repeats get a try count.
                     const tries = detail.runs.slice(0, index).filter((other) => runLabel(other, detail.stages, crew) === label).length
                     return (
-                      <button key={run.id} type="button" className={`er-btn er-btn-sm${run.id === runId ? ' er-btn-primary' : ''}`} onClick={() => setSelectedRun(run.id)}>
+                      <button key={run.id} type="button" aria-pressed={run.id === runId} className={`er-btn er-btn-sm${run.id === runId ? ' er-btn-primary' : ''}`} onClick={() => setSelected(run.id)}>
                         {tries > 0 ? `${label} · try ${tries + 1}` : label}
                         {run.result === 'failed' || run.result === 'stopped' ? ` · ${runOutcome(run)}` : ''}
                       </button>
                     )
                   })}
+                  {stageHasOwnScreen && stage && (
+                    <button type="button" aria-pressed={onStage} className={`er-btn er-btn-sm${onStage ? ' er-btn-primary' : ''}`} onClick={() => setSelected('stage')}>
+                      {stage.name}
+                      {stageCrew ? ` · ${stageCrew.name}` : ''}
+                      {settingUp && envPhase !== 'ready' && envPhase !== 'failed' ? ' · setting up' : ''}
+                    </button>
+                  )}
                 </div>
               )}
-              {stage?.kind === 'plan' ? (
+              {settingUp && stage ? (
+                <EnvironmentSetup stageName={stage.name} crewName={stageCrew?.name ?? 'The agent'} environment={detail.environment} />
+              ) : stage?.kind === 'plan' ? (
                 <PlanFlow
                   ticket={ticket}
                   outputs={outputs}
@@ -564,18 +590,17 @@ export function TicketScreen({ projectId, ticketId, tab, thread = null }: { proj
                   viewingLatest={runId === (detail.runs.at(-1)?.id ?? null)}
                   onChange={(text, dictated) => window.eregion.continueTicketConversation(ticketId, text, dictated)}
                 />
-              ) : (
+              ) : onStage ? null : (
                 session()
               )}
-              {stage?.kind === 'pr' && <PrPanel ticket={ticket} prs={prs} descriptions={outputs?.prDescriptions ?? {}} nextStage={nextStage} sendBackTo={sendBackTarget(stages, stage.id) ?? null} />}
-              {stage?.kind === 'ci' && <CiPanel ticket={ticket} prs={prs} stage={stage} sendBackTo={sendBackTarget(stages, stage.id) ?? null} />}
-              {ticket.waitingFor === 'manual-review' && stage && <ReviewDecision ticket={ticket} outputs={outputs} stage={stage} sendBackTo={sendBackTarget(stages, stage.id) ?? null} nextStage={nextStage} />}
-              {stage && isGenericStage(stage) && ticket.waitingFor === 'approval' && (
+              {viewingCurrent && stage?.kind === 'pr' && <PrPanel ticket={ticket} prs={prs} descriptions={outputs?.prDescriptions ?? {}} nextStage={nextStage} sendBackTo={sendBackTarget(stages, stage.id) ?? null} />}
+              {viewingCurrent && stage?.kind === 'ci' && <CiPanel ticket={ticket} prs={prs} stage={stage} sendBackTo={sendBackTarget(stages, stage.id) ?? null} />}
+              {viewingCurrent && ticket.waitingFor === 'manual-review' && stage && <ReviewDecision ticket={ticket} outputs={outputs} stage={stage} sendBackTo={sendBackTarget(stages, stage.id) ?? null} nextStage={nextStage} />}
+              {viewingCurrent && stage && isGenericStage(stage) && ticket.waitingFor === 'approval' && (
                 <button type="button" className="er-btn er-btn-primary" onClick={() => void window.eregion.approveStage(ticketId).then(() => navigate({ name: 'ticket', projectId, ticketId, tab: 'conversation' }))}>
                   Approve {stage.name}
                 </button>
               )}
-              <EnvironmentPanel ticket={ticket} environment={detail.environment} repoNames={ticket.affectedRepos} />
             </div>
           )}
           {tab === 'proof' && <ProofTab ticketId={ticketId} outputs={outputs} hasProveStage={hasProveStage(detail.stages)} />}
