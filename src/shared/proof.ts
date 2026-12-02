@@ -49,9 +49,12 @@ export function parseChecks(markdown: string, specIds: string[] | null = null): 
     if (!heading) continue
     if (/^not checked$/i.test(heading)) {
       for (const line of lines) {
-        const match = line.match(/^\s*[-*]\s+\*{0,2}(S\d+)\*{0,2}\s*[:.)\-–—]\s*(.+)$/)
-        if (match) notChecked.push({ id: match[1], reason: match[2].trim() })
-        else if (/^\s*[-*]\s+\S/.test(line)) problems.push(`Can't read "${line.trim()}" under Not checked. Use "- S3: why it isn't checked"`)
+        // "- S3: why", and also "- S3, S4: why" and "- S5 (part): why", where the note says what's left unchecked.
+        const match = line.match(/^\s*[-*]\s+\*{0,2}(S\d+(?:\s*(?:,|&|and)\s*S\d+)*)\*{0,2}\s*(?:\(([^)]*)\))?\s*\*{0,2}\s*[:.)\-–—]\s*(.+)$/)
+        if (match) {
+          const reason = match[2]?.trim() ? `${match[2].trim()}: ${match[3].trim()}` : match[3].trim()
+          for (const id of match[1].match(/S\d+/g) ?? []) notChecked.push({ id, reason })
+        } else if (/^\s*[-*]\s+\S/.test(line)) problems.push(`Can't read "${line.trim()}" under Not checked. Use "- S3: why it isn't checked"`)
       }
       continue
     }

@@ -240,6 +240,41 @@ function useFillHeight(ref: { current: HTMLElement | null }, min: number): numbe
   return height
 }
 
+/** Typing in a box (the message box, a comment), where F is a letter rather than a shortcut. */
+function typingIn(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
+}
+
+/**
+ * F (or F11) fills the window with the conversation, under the window's own title bar, as the diff viewer's does;
+ * F or Escape puts it back. Where a diff viewer shares the page (a review), F goes to whichever the pointer is over.
+ */
+function useFocusMode(box: { current: HTMLElement | null }): { focus: boolean; top: number; toggle: () => void } {
+  const [focus, setFocus] = useState(false)
+  const [top, setTop] = useState(0)
+  const toggle = useCallback(() => {
+    setTop(document.querySelector('.er-titlebar')?.getBoundingClientRect().bottom ?? 0)
+    setFocus((value) => !value)
+  }, [])
+  useEffect(() => {
+    const onKey = (event: globalThis.KeyboardEvent): void => {
+      if (event.metaKey || event.ctrlKey || event.altKey || typingIn(event.target)) return
+      if (focus && event.key === 'Escape') {
+        event.preventDefault()
+        setFocus(false)
+        return
+      }
+      if (event.key !== 'f' && event.key !== 'F' && event.key !== 'F11') return
+      if (!focus && document.querySelector('.er-diffview') && !box.current?.matches(':hover')) return
+      event.preventDefault()
+      toggle()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [focus, toggle, box])
+  return { focus, top, toggle }
+}
+
 export interface SessionPanelProps {
   crew: CrewMember | undefined
   view: RunView | null
@@ -272,6 +307,7 @@ export function SessionPanel({ crew, view, stageLabel, path, placeholder, minHei
   const body = useRef<HTMLDivElement>(null)
   const box = useRef<HTMLElement>(null)
   const height = useFillHeight(box, minHeight)
+  const focusMode = useFocusMode(box)
   // Whether you're at the end of the conversation: new messages keep you there, but don't pull you down from
   // something you scrolled up to read.
   const atEnd = useRef(true)
@@ -408,13 +444,30 @@ export function SessionPanel({ crew, view, stageLabel, path, placeholder, minHei
             : `Messages wait until ${name}'s current run ends`
 
   return (
-    <section ref={box} className="er-chat" aria-label={`${name}'s session`} style={{ width: '100%', height }}>
+    <>
+    {focusMode.focus && <div className="er-chat-focus-backdrop" style={{ top: focusMode.top }} aria-hidden />}
+    <section
+      ref={box}
+      className={`er-chat${focusMode.focus ? ' er-chat-focus' : ''}`}
+      aria-label={focusMode.focus ? `${name}'s session, in focus` : `${name}'s session`}
+      style={focusMode.focus ? { top: focusMode.top + 12 } : { width: '100%', height }}
+    >
       <div className="er-chat-head">
         <CrewAvatar member={crew} size={26} onDark={theme === 'dark'} />
         <span className="er-chat-name">{name}</span>
         <span className="er-chat-dim">{[crew ? agentName(connectors, crew.adapter) : null, view?.run.model ?? crew?.model].filter(Boolean).join(' · ')}</span>
         <Chip tone="info">{stageLabel}</Chip>
         {path && <span className="er-chat-path">{path}</span>}
+        <button
+          type="button"
+          className={`er-btn er-btn-sm${focusMode.focus ? ' er-btn-primary' : ' er-btn-ghost'}`}
+          style={{ marginLeft: path ? 0 : 'auto' }}
+          aria-pressed={focusMode.focus}
+          onClick={focusMode.toggle}
+          title={focusMode.focus ? 'Back to the page (F or Escape)' : 'Fill the window with the conversation (F)'}
+        >
+          {focusMode.focus ? 'Exit focus' : 'Focus'}
+        </button>
       </div>
       <div className="er-chat-scroll">
         <div ref={body} className="er-chat-body" onScroll={onScroll}>
@@ -504,5 +557,6 @@ export function SessionPanel({ crew, view, stageLabel, path, placeholder, minHei
         </div>
       )}
     </section>
+    </>
   )
 }

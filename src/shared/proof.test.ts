@@ -31,6 +31,22 @@ describe('parseChecks', () => {
     expect(parsed.notChecked).toEqual([{ id: 'S1', reason: 'covered by the unit tests, nothing to see from outside' }])
   })
 
+  it('reads a note after the behaviour, and several behaviours on one line', () => {
+    const more = CHECKS.replace(
+      '- S1: covered by the unit tests, nothing to see from outside',
+      "- S1: covered by the unit tests, nothing to see from outside\n- S2 (part): re-running a restore that stopped partway can't be staged; `CascadeRestoreTest` proves it.\n- S4, S5: only the scheduler runs these"
+    )
+    const parsed = parseChecks(more, ['S1', 'S2', 'S3', 'S4', 'S5'])
+    expect(parsed.problems).toEqual([])
+    expect(parsed.notChecked).toEqual([
+      { id: 'S1', reason: 'covered by the unit tests, nothing to see from outside' },
+      { id: 'S2', reason: "part: re-running a restore that stopped partway can't be staged; `CascadeRestoreTest` proves it." },
+      { id: 'S4', reason: 'only the scheduler runs these' },
+      { id: 'S5', reason: 'only the scheduler runs these' }
+    ])
+    expect(parseChecks(CHECKS.replace('- S1: covered', '- Unit tests cover'), ['S1', 'S2', 'S3']).problems[0]).toMatch(/^Can't read "- Unit tests cover/)
+  })
+
   it('wants every spec behaviour covered or listed as not checked', () => {
     expect(parseChecks(CHECKS, ['S1', 'S2', 'S3', 'S4']).problems).toEqual(['S4 has no check. Cover it, or list it under "## Not checked" with a reason'])
     expect(parseChecks(CHECKS, ['S1', 'S2']).problems).toEqual(["C2 covers S3, which isn't in spec.md"])

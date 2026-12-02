@@ -437,6 +437,22 @@ h3 {
   border-top: 1px solid var(--chat-border);
   background: var(--chat-head-bg);
 }
+/* Focus (F): the conversation fills the window under the title bar, over a plain backdrop. */
+.er-chat-focus-backdrop {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 49;
+  background: var(--surface-50, #f1f7fa);
+}
+.er-chat.er-chat-focus {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  z-index: 50;
+}
 /* The messages: the only part of the box that scrolls with them. */
 .er-chat-scroll {
   position: relative;

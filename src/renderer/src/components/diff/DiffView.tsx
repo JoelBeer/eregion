@@ -252,6 +252,8 @@ export function DiffView({ subject, repos, threads, aside, asideLabel = 'Convers
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       if (event.metaKey || event.ctrlKey || event.altKey || typing(event.target)) return
+      // A conversation on the same page (an agent review's) takes the keys while the pointer is over it.
+      if (document.querySelector('.er-chat:hover')) return
       const actions: Record<string, () => void> = {
         j: () => move(1),
         k: () => move(-1),
@@ -581,6 +583,7 @@ export function DiffView({ subject, repos, threads, aside, asideLabel = 'Convers
 
   return (
     <div
+      className="er-diffview"
       aria-label={focus ? 'Diff, in focus' : undefined}
       style={
         focus
