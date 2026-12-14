@@ -1,4 +1,5 @@
 import { readFile, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import type { EregionApi, EregionEvent, VariablePreview } from '@shared/api'
 import type { Environment } from '@shared/environment'
 import { branchName, type Project, type ProjectFile, type Variable } from '@shared/model'
@@ -22,9 +23,15 @@ import { PipelineStore, TicketStore } from './pipeline/stores'
 import { backgroundErrorHandler, createTicketsApi, ticketDiffTargets } from './ticketsApi'
 import { GitHubReviews } from './integrations/githubReviews'
 import { AgentReviews } from './reviews/agentReviews'
+import { WalkthroughManager } from './walkthroughs/manager'
+import { readRepoDiff } from './diffs'
 import { createReviewsApi } from './reviews/reviews'
 import { createNavApi } from './lsp/navApi'
 import { createFeedbackApi } from './feedback'
+import { createGitApi, gitDiffTargets } from './git/gitApi'
+import { TerminalManager } from './terminal/manager'
+import { placeResolver } from './terminal/places'
+import type { TerminalMessage } from '@shared/terminal'
 import { LanguageServers } from './lsp/servers'
 import { ReviewStore } from './reviews/store'
 import { GhCli, readGitHubAccount, type GitHub } from './integrations/github'
@@ -54,6 +61,9 @@ import { Tooling } from './tooling'
 import { Forge } from './forge'
 import { ticketContext } from './ticketContext'
 import { commitRules } from './workspace/commitRules'
+import { QwenVoice } from './voice/qwen'
+import { TALK_NOTE } from '@shared/speech'
+import type { VoiceAudio } from '@shared/qwenVoice'
 
 /** What the API needs from Electron, kept behind an interface so the API can be tested without it. */
 export interface Host {
@@ -70,6 +80,12 @@ export interface Host {
   userName?: string
   /** Encrypts secrets such as Linear tokens at rest. Without it they're stored as plain text. */
   secrets?: SecretCodec
+  /** Sends a terminal's output and changes to the window (Electron only; the web preview has no terminal). */
+  sendTerminal?(message: TerminalMessage): void
+  /** The app's locale (`en-GB`), for a terminal's LANG when none is set. */
+  locale?: string
+  /** Sends the Qwen voice's audio to the window (Electron only), on a channel of its own. */
+  sendVoiceAudio?(audio: VoiceAudio): void
 }
 
 export function sampleTicket(projectKey: string | null): VariablePreview['sample'] {
@@ -107,6 +123,8 @@ export interface Backend {
   /** Brings issues in from each project's tracker. */
   issueSync: IssueSync
   linearAuth: LinearAuth
+  /** The terminal panel's shells (plan 7). */
+  terminals: TerminalManager
   /** Stops every service Eregion started. Called when the app quits. */
   shutdown(): Promise<void>
 }
@@ -125,7 +143,15 @@ export function createBackend(db: Db, host: Host, options: BackendOptions = {}):
   const runs = new RunStore(db)
   runs.closeAbandoned()
   const crew = new CrewStore(db)
-  const agents = new AgentManager(runs, (notice) => host.emit(notice), options.agentCommand, (id) => agentsInfo.connector(id))
+  // Talk mode, on in a conversation: what you say goes with a note asking for an answer meant to be heard.
+  let talking = false
+  const agents = new AgentManager(runs, (notice) => host.emit(notice), options.agentCommand, (id) => agentsInfo.connector(id), () => (talking ? TALK_NOTE : null))
+  const qwenVoice = new QwenVoice({
+    dir: join(dirname(host.databasePath), 'voice', 'qwen'),
+    runner: runnerFor({ kind: 'native' }),
+    onStatus: (status) => host.emit({ type: 'qwen-voice', status }),
+    onAudio: (audio) => host.sendVoiceAudio?.(audio)
+  })
   // The GitHub accounts gh is signed in to (Settings › Accounts). A project can act as one of them; otherwise as gh's active account.
   const githubAccounts = new GitHubAccounts(() => runnerFor(availableRuntimes()[0]), () => host.emit({ type: 'github-changed' }))
   const projectRunnerFor: RunnerFor = (runtime, project) => githubAccounts.forProject(runnerForRuntimeId(runtime), project?.github?.account)
@@ -218,7 +244,9 @@ export function createBackend(db: Db, host: Host, options: BackendOptions = {}):
   const reviewsGitHub = options.githubReviews ?? new GitHubReviews()
   const reviewStore = new ReviewStore(db)
   let agentReviews: AgentReviews | null = null
+  let walkthroughs: WalkthroughManager | null = null
   const { diffTargets, ...reviewsApi } = createReviewsApi({
+    gitTargets: gitDiffTargets({ projects, runnerFor: projectRunnerFor }),
     db,
     store: reviewStore,
     agentBrief: (reviewId) => agentReviews?.brief(reviewId) ?? null,
@@ -229,6 +257,7 @@ export function createBackend(db: Db, host: Host, options: BackendOptions = {}):
     runnerFor: projectRunnerFor,
     github: reviewsGitHub,
     ticketTargets: (ticket) => ticketDiffTargets({ projects, workspaces, engine }, ticket),
+    walkthroughTargets: async (id, change) => (walkthroughs ? walkthroughs.targets(id, change) : []),
     changed: (projectId) => host.emit({ type: 'reviews-changed', projectId })
   })
   agentReviews = new AgentReviews({
@@ -272,9 +301,46 @@ export function createBackend(db: Db, host: Host, options: BackendOptions = {}):
     ticketChanged: (ticket) => ticketChanged(ticket),
     inboxChanged: () => host.emit({ type: 'inbox-changed' })
   })
+  const terminalPlaces = placeResolver({ projects, tickets, reviews: reviewStore, workspaces })
+  const terminals = new TerminalManager({
+    resolve: terminalPlaces.resolve,
+    places: terminalPlaces.places,
+    send: (message) => host.sendTerminal?.(message),
+    appVersion: host.appVersion,
+    locale: host.locale ?? 'en-US'
+  })
+  // A worktree about to be removed has its terminals stopped first (on Windows a shell in it would stop the removal).
+  workspaces.beforeRemove = (path) => terminals.closeIn(path)
+  const gitApi = createGitApi({
+    db,
+    projects,
+    tickets,
+    prs,
+    reviews: reviewStore,
+    workspaces,
+    runnerFor: projectRunnerFor,
+    changed: (repoId, projectId) => host.emit({ type: 'git-changed', repoId, projectId })
+  })
   const navApi = createNavApi({ db, targets: diffTargets, servers: languageServers, changed: () => host.emit({ type: 'nav-changed' }) })
   const prStage = new PrStage(engine, prs, github)
   const ci = new CiWatcher(engine, prs, github)
+  // Interactive review (plan 8): its stage, the pushes and CI fixes it holds, and ending one when a ticket leaves it.
+  const walks = new WalkthroughManager({
+    db,
+    engine,
+    agents,
+    prs,
+    reviews: reviewStore,
+    runnerFor: projectRunnerFor,
+    github: reviewsGitHub,
+    reviewDiff: (reviewId) => reviewsApi.getReviewDiff(reviewId),
+    findings: async (reviewId) => ((await agentReviewsService.get(reviewId))?.findings ?? []).map((finding) => ({ id: finding.id, path: finding.path, line: finding.line, title: finding.title })),
+    changed: (view) => host.emit({ type: 'walkthrough-changed', walkthroughId: view.id, ticketId: view.ticketId, reviewId: view.reviewId, projectId: view.projectId })
+  })
+  walkthroughs = walks
+  engine.registerStage('interactive-review', (ticket, stage) => walks.enterStage(ticket, stage))
+  engine.beforeLeave = (ticketId, why) => walks.abandon(ticketId, why)
+  ci.walkthroughs = walks
   engine.recover()
   void prStage.moveWaitingDraftsOn().catch(() => undefined)
   if (options.timers) {
@@ -514,8 +580,20 @@ export function createBackend(db: Db, host: Host, options: BackendOptions = {}):
     ...reviewsApi,
     startAgentReview: (reviewId, crewId) => agentReviewsService.start(reviewId, crewId),
     getAgentReview: (reviewId) => agentReviewsService.get(reviewId),
+    getWalkthrough: (subject) => walks.get(subject),
+    startReviewWalkthrough: (reviewId, crewId) => walks.startForReview(reviewId, crewId ?? undefined),
+    sayToGuide: (id, text, dictated, where) => walks.say(id, text, dictated, where),
+    moveWalkthrough: (id, stopId) => walks.move(id, stopId),
+    cancelWalkthroughChange: (id, changeId) => walks.cancelChange(id, changeId),
+    approveWalkthroughChange: (id, changeId) => walks.approveChange(id, changeId),
+    rejectWalkthroughChange: (id, changeId) => walks.rejectChange(id, changeId),
+    retryWalkthroughChange: (id, changeId, note) => walks.retryChange(id, changeId, note),
+    dropWalkthroughChange: (id, changeId) => walks.dropChange(id, changeId),
+    finishWalkthrough: (id, options) => walks.finish(id, options ?? {}),
+    getWalkthroughDiff: async (subject) => Promise.all((await diffTargets(subject)).map((target) => readRepoDiff(db, subject, target))),
     ...navApi,
     ...feedbackApi,
+    ...gitApi,
     getSetting: async (key, fallback) => getSetting(db, key, fallback),
     setSetting: async (key, value) => setSetting(db, key, value),
 
@@ -588,6 +666,15 @@ export function createBackend(db: Db, host: Host, options: BackendOptions = {}):
     deleteChat: (chatId) => forge.remove(chatId),
     deleteChats: (chatIds) => forge.removeMany(chatIds),
     sendToChat: (chatId, text, dictated) => forge.send(chatId, text, dictated),
+    setTalking: async (on) => {
+      talking = on
+    },
+    getQwenVoice: () => qwenVoice.status(),
+    installQwenVoice: async () => qwenVoice.install(),
+    removeQwenVoice: () => qwenVoice.remove(),
+    warmQwenVoice: () => qwenVoice.warm(),
+    speakQwen: (id, text, voice, language) => qwenVoice.speak(id, text, voice, language),
+    clearQwen: async (id) => qwenVoice.clear(id),
     sendTicketToForge: async (ticketId, runId) => {
       const ticket = tickets.get(ticketId)
       // The crew member of the run you're looking at, or of the stage the ticket is in.
@@ -617,7 +704,10 @@ export function createBackend(db: Db, host: Host, options: BackendOptions = {}):
     ci,
     issueSync,
     linearAuth,
+    terminals,
     shutdown: async () => {
+      qwenVoice.stop()
+      await terminals.shutdown()
       ci.stop()
       issueSync.stop()
       cursorCosts.stop()

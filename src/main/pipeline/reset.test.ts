@@ -1,3 +1,4 @@
+import { defaultPipeline } from '@shared/pipeline'
 import { existsSync } from 'node:fs'
 import { mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -72,6 +73,8 @@ describe.skipIf(process.platform === 'win32')('Reset to Plan', () => {
     await api.checkTools()
     const repo = await makeRepo({ 'README.md': 'app' })
     const project = await api.createProject('Word Magic')
+    // Build pushes here (no Interactive review after it), so the reset has a branch on origin to delete too.
+    await api.savePipeline(project.id, defaultPipeline().filter((stage) => stage.kind !== 'interactive-review'))
     await api.addRepo(project.id, { name: 'app', path: repo.clone, runtime: 'native', defaultBranch: 'main' })
     const ticket = await api.createTicket(project.id, 'Show a hint after two wrong guesses', '')
 

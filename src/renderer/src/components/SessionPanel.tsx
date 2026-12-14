@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactElement, type ReactNode } from 'react'
 import type { AgentEvent } from '@shared/agent'
 import { conversationBlocks, describeTools, stepTitle, type ConversationBlock, type ToolCall } from '@shared/conversation'
+import { repliesToSpeak, speakableSoFar, speaksNext, type SpeakReplies } from '@shared/speech'
 import { agentName, useConnectors } from '../agents'
 import type { CrewMember, RunView } from '@shared/runs'
 import { NavIcon } from './icons'
@@ -10,6 +11,7 @@ import { CrewAvatar } from './RobotAvatar'
 import { Chip } from './ui'
 import { HOLD_TO_TALK } from '@shared/voice'
 import { DictationStatus, useDictation, useVoice } from '../voice/voice'
+import { useTalk, type Talk } from '../voice/talk'
 
 /** Follows a run: loads it, then applies its events and state changes as they arrive. */
 export function useRun(runId: number | null): RunView | null {
@@ -232,6 +234,8 @@ function useFillHeight(ref: { current: HTMLElement | null }, min: number): numbe
     window.addEventListener('resize', measure)
     const observer = new ResizeObserver(measure)
     if (parent?.firstElementChild) observer.observe(parent.firstElementChild)
+    // The scrolling area itself shrinks when the terminal panel opens under it.
+    if (parent) observer.observe(parent)
     return () => {
       window.removeEventListener('resize', measure)
       observer.disconnect()
@@ -242,7 +246,7 @@ function useFillHeight(ref: { current: HTMLElement | null }, min: number): numbe
 
 /** Typing in a box (the message box, a comment), where F is a letter rather than a shortcut. */
 function typingIn(target: EventTarget | null): boolean {
-  return target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
+  return target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || Boolean(target.closest('.er-terminal')))
 }
 
 /**
@@ -275,6 +279,58 @@ function useFocusMode(box: { current: HTMLElement | null }): { focus: boolean; t
   return { focus, top, toggle }
 }
 
+/** What talk mode is doing, in words, under the conversation while it's on. */
+function TalkStatus({ talk, name, working }: { talk: Talk; name: string; working: boolean }): ReactElement {
+  const voice = useVoice()
+  const meter = (
+    <span className="er-dictation-meter" aria-hidden>
+      <span style={{ width: `${Math.round(talk.level * 100)}%` }} />
+    </span>
+  )
+  const speaking = voice.speaking && (talk.state === 'listening' || talk.state === 'paused')
+  return (
+    <div className="er-dictation er-talk" role="status" aria-live="polite">
+      {talk.state === 'starting' ? (
+        <>
+          <span className="er-spinner" aria-hidden />
+          <strong>Starting talk mode</strong>
+        </>
+      ) : talk.state === 'transcribing' ? (
+        <>
+          <span className="er-spinner" aria-hidden />
+          <strong>Transcribing what you said</strong>
+        </>
+      ) : talk.state === 'hearing' ? (
+        <>
+          <span className="er-dictation-dot" aria-hidden />
+          <strong>Hearing you</strong>
+          {meter}
+          <span className="er-dictation-hint">Pause to send it.</span>
+        </>
+      ) : speaking ? (
+        <>
+          <NavIcon name="speaker" />
+          <strong>{name} is speaking</strong>
+          <button type="button" className="er-btn er-btn-sm" onClick={voice.stopSpeaking}>
+            Stop
+          </button>
+          <span className="er-dictation-hint">{talk.canInterrupt ? 'Or just start talking.' : "Talk mode listens again when it's done. To talk over it, wear headphones and say so in Settings › Voice."}</span>
+        </>
+      ) : (
+        <>
+          <span className="er-dictation-dot" aria-hidden />
+          <strong>Listening</strong>
+          {meter}
+          <span className="er-dictation-hint">{working ? `${name} is working. Talk any time: what you say is sent when you pause.` : "Speak when you're ready. It's sent when you pause."}</span>
+        </>
+      )}
+      <button type="button" className="er-btn er-btn-sm" style={{ marginLeft: 'auto' }} onClick={talk.stop}>
+        End talk
+      </button>
+    </div>
+  )
+}
+
 export interface SessionPanelProps {
   crew: CrewMember | undefined
   view: RunView | null
@@ -297,9 +353,11 @@ export interface SessionPanelProps {
   dock?: ReactNode
   /** Puts this text in the message box and the cursor after it (Discuss this on a question card). `at` makes each request new. */
   prefill?: { text: string; at: number }
+  /** When replies are read aloud here, in place of Settings › Voice (a walkthrough's guide: whenever you sent it something). */
+  speakReplies?: SpeakReplies
 }
 
-export function SessionPanel({ crew, view, stageLabel, path, placeholder, minHeight = 480, history, onSend, sendHint, skills, footer, dock, prefill }: SessionPanelProps): ReactElement {
+export function SessionPanel({ crew, view, stageLabel, path, placeholder, minHeight = 480, history, onSend, sendHint, skills, footer, dock, prefill, speakReplies }: SessionPanelProps): ReactElement {
   const [draft, setDraft] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
@@ -370,10 +428,89 @@ export function SessionPanel({ crew, view, stageLabel, path, placeholder, minHei
   const fitAfterDictation = useRef(false)
   const voice = useVoice()
   const connectors = useConnectors()
+
+  // Talk mode: the mic stays open and what you say is sent when you pause. Its replies are always read, whatever
+  // Settings says and even with replies aloud switched off in the sidebar: that's the point of it.
+  const talk = useTalk((text) => void send('now', text, true))
+  const talking = talk.state !== 'off'
+  const chosen = speakReplies ?? voice.settings.speakReplies
+  const mode: SpeakReplies = talking && chosen === 'off' ? 'dictated' : chosen
+  const say = (text: string): void => voice.speak(text, talking)
+  useEffect(() => {
+    void window.eregion.setTalking(talking)
+  }, [talking])
+  useEffect(() => () => void window.eregion.setTalking(false), [])
+  // The Qwen voice takes about 20 seconds to load, so it starts loading when a conversation it'll read opens.
+  const { warm } = voice
+  const reads = voice.qwenReads && (voice.settings.speakReplies !== 'off' && !voice.settings.speechMuted)
+  useEffect(() => {
+    if (reads) warm()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reads])
+
+  // Replies are read aloud as they arrive: never the ones already there when the conversation opened, or that
+  // came with a run when it loaded. Counted within the run, as an earlier run's history can load later. Claude Code
+  // sends a reply as it writes it, so it's read a sentence at a time as each is finished; once the whole reply is
+  // in, whatever wasn't read yet is.
+  const runId = view?.run.id ?? null
+  const runEvents = view?.events.length ?? 0
+  const spokenFrom = useRef<{ run: number | null; at: number } | null>(null)
+  // The reply being written: what's come so far, how much of it has been read, whether it's being read at all, and
+  // when it began (one you stopped part way stays quiet for the rest).
+  const streamed = useRef({ draft: '', spoken: 0, reading: false, began: 0 })
+  const latest = useRef({ events, mode, say, stoppedAt: voice.stoppedAt })
+  latest.current = { events, mode, say, stoppedAt: voice.stoppedAt }
+  useEffect(() => {
+    if (runId === null) return
+    streamed.current = { draft: '', spoken: 0, reading: false, began: 0 }
+    return window.eregion.onEvent((event) => {
+      if (event.type !== 'run-delta' || event.runId !== runId) return
+      const reply = streamed.current
+      if (event.start) {
+        streamed.current = { draft: '', spoken: 0, reading: speaksNext(latest.current.events, latest.current.mode), began: Date.now() }
+        return
+      }
+      reply.draft += event.text
+      if (!reply.reading || latest.current.stoppedAt() >= reply.began) return
+      const upTo = speakableSoFar(reply.draft)
+      if (upTo <= reply.spoken) return
+      latest.current.say(reply.draft.slice(reply.spoken, upTo))
+      reply.spoken = upTo
+    })
+  }, [runId])
+  const narrated = useRef(0)
+  useEffect(() => {
+    const mark = spokenFrom.current
+    spokenFrom.current = { run: runId, at: runEvents }
+    if (!mark || mark.run !== runId || runEvents <= mark.at) return
+    const from = historyLength + mark.at
+    for (const reply of repliesToSpeak(events, from, mode)) {
+      const sofar = streamed.current
+      const streamedHere = sofar.began > 0 && reply.startsWith(sofar.draft.slice(0, sofar.spoken))
+      streamed.current = { draft: '', spoken: 0, reading: false, began: 0 }
+      // You stopped this reply while it was being written: the rest of it stays quiet.
+      if (streamedHere && voice.stoppedAt() >= sofar.began) continue
+      const rest = reply.slice(streamedHere ? sofar.spoken : 0)
+      if (rest.trim()) say(rest)
+    }
+    // Talk mode can say what the agent is doing while it works, so a long wait isn't silence: the title Claude
+    // Code gives a command, at most every 10 seconds, and never over a reply.
+    if (talking && voice.settings.talkNarrate && !voice.speaking && Date.now() - narrated.current > 10_000) {
+      const titled = events.slice(from).findLast((event) => event.kind === 'tool' && event.title)
+      if (titled?.kind === 'tool' && titled.title) {
+        narrated.current = Date.now()
+        say(titled.title)
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [runEvents, runId])
+  const { stopSpeaking } = voice
+  useEffect(() => stopSpeaking, [stopSpeaking])
   const theme = useTheme()
 
   const send = async (delivery: 'now' | 'queue', text = draft.trim(), byVoice = dictated): Promise<void> => {
     if (!text || (!view && !onSend)) return
+    voice.stopSpeaking()
     setSending(true)
     try {
       if (onSend) await onSend(text, byVoice)
@@ -417,6 +554,11 @@ export function SessionPanel({ crew, view, stageLabel, path, placeholder, minHei
       if (!event.repeat && voice.usable) void dictation.start(true)
       return
     }
+    if (event.key === 'Escape' && voice.speaking) {
+      event.preventDefault()
+      voice.stopSpeaking()
+      return
+    }
     if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
       event.preventDefault()
       void send(event.shiftKey ? 'queue' : 'now')
@@ -429,6 +571,11 @@ export function SessionPanel({ crew, view, stageLabel, path, placeholder, minHei
 
   const waiting = view?.state === 'waiting'
   const canType = onSend ? !sending : live
+  // A run that ends can't be talked to any more: talk mode ends with it.
+  const { stop: stopTalk } = talk
+  useEffect(() => {
+    if (!onSend && !live) stopTalk()
+  }, [onSend, live, stopTalk])
   const hint = onSend
     ? view?.state === 'running'
       ? `${name} is answering. Enter sends a follow-up.`
@@ -483,6 +630,18 @@ export function SessionPanel({ crew, view, stageLabel, path, placeholder, minHei
       {footer && <div className="er-chat-pinned">{footer}</div>}
       {dock && <div className="er-chat-dock">{dock}</div>}
       <DictationStatus dictation={dictation} finishHint={`Click the mic, or let go of ${HOLD_TO_TALK}, to finish`} />
+      {talking && <TalkStatus talk={talk} name={name} working={running} />}
+      {talk.error && <div className="error-text" style={{ padding: '6px 16px', background: 'var(--chat-bg)' }}>Talk mode: {talk.error}</div>}
+      {voice.speaking && dictation.state === 'idle' && !talking && (
+        <div className="er-dictation" role="status" aria-live="polite">
+          <NavIcon name="speaker" />
+          <strong>Reading the reply aloud</strong>
+          <button type="button" className="er-btn er-btn-sm" onClick={voice.stopSpeaking}>
+            Stop
+          </button>
+          <span className="er-dictation-hint">Or press Esc in the message box, or start talking.</span>
+        </div>
+      )}
       <div className="er-chat-foot">
         {voice.settings.engine === 'whisper' && (
           <button
@@ -497,6 +656,19 @@ export function SessionPanel({ crew, view, stageLabel, path, placeholder, minHei
             style={dictation.state === 'listening' ? { boxShadow: `0 0 0 ${2 + Math.round(dictation.level * 6)}px var(--aqua-400)` } : undefined}
           >
             {dictation.state === 'transcribing' ? <span className="er-spinner" aria-hidden /> : <NavIcon name="mic" />}
+          </button>
+        )}
+        {voice.settings.engine === 'whisper' && (
+          <button
+            type="button"
+            className="er-mic er-talk-btn"
+            aria-label={talking ? 'End talk mode' : 'Talk mode'}
+            aria-pressed={talking}
+            disabled={!talking && (!canType || !voice.usable || dictation.state !== 'idle')}
+            title={talking ? 'End talk mode' : voice.usable ? `Talk mode: talk with ${name} hands-free. What you say is sent when you pause, and replies are read aloud.` : 'Download a Whisper model in Settings › Voice to talk'}
+            onClick={() => (talking ? talk.stop() : void talk.start())}
+          >
+            <NavIcon name="talk" />
           </button>
         )}
         {skills && skills.length > 0 && (

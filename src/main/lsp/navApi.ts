@@ -78,6 +78,7 @@ export function createNavApi(deps: { db: Db; targets: DiffTargets; servers: Lang
   const target = async (subject: string, repo: string): Promise<DiffTarget> => {
     const found = (await deps.targets(subject)).find((item) => item.repo === repo)
     if (!found) throw new Error(`${repo} isn't one of this diff's repos`)
+    if (found.navigable === false) throw new Error('Following the code needs a worktree, so it works on tickets and reviews')
     return found
   }
   const place = async (subject: string, repo: string): Promise<{ place: NavPlace; target: DiffTarget }> => {

@@ -6,8 +6,9 @@ import { href, type Route } from '../router'
 import { Logo, NavIcon, type IconName } from './icons'
 import { hasTitleBar } from './TitleBar'
 import { ProjectBadge } from './ui'
+import { useVoice } from '../voice/voice'
 
-export type NavId = 'home' | 'board' | 'reviews' | 'crew' | 'forge' | 'pipeline' | 'costs' | 'projects' | 'settings'
+export type NavId = 'home' | 'board' | 'reviews' | 'git' | 'crew' | 'forge' | 'pipeline' | 'costs' | 'projects' | 'settings'
 
 interface NavItem {
   id: NavId
@@ -20,6 +21,7 @@ const NAV: NavItem[] = [
   { id: 'home', label: 'Home', icon: 'home', route: () => ({ name: 'home' }) },
   { id: 'board', label: 'Board', icon: 'board', route: (id) => (id ? { name: 'board', projectId: id } : null) },
   { id: 'reviews', label: 'Reviews', icon: 'reviews', route: (id) => (id ? { name: 'reviews', projectId: id } : null) },
+  { id: 'git', label: 'Git', icon: 'git', route: (id) => (id ? { name: 'git', projectId: id, repoId: null } : null) },
   { id: 'crew', label: 'Crew', icon: 'crew', route: () => ({ name: 'crew', view: 'list', id: null }) },
   { id: 'forge', label: 'Forge', icon: 'forge', route: (id) => (id ? { name: 'forge', projectId: id, chatId: null } : null) },
   { id: 'pipeline', label: 'Pipeline', icon: 'pipeline', route: (id) => (id ? { name: 'setup', projectId: id, step: 'pipeline' } : null) },
@@ -75,6 +77,11 @@ export function Sidebar({ projects, currentProjectId, active }: { projects: Proj
   }, [collapsed])
 
   const label = (text: string): ReactElement | null => (collapsed ? null : <span>{text}</span>)
+  const voice = useVoice()
+  // Hidden when replies are never read: there's nothing to switch.
+  const repliesAloud = voice.settings.speakReplies !== 'off'
+  const on = repliesAloud && !voice.settings.speechMuted
+  const bottom = current && !collapsed && current.setupStep >= 8 ? 8 : 'auto'
 
   const link = (item: NavItem, style?: React.CSSProperties): ReactElement | null => {
     const route = item.route(currentProjectId)
@@ -156,7 +163,25 @@ export function Sidebar({ projects, currentProjectId, active }: { projects: Proj
       )}
       {current && !collapsed && current.setupStep >= 8 && <Usage projectId={current.id} />}
 
-      {link(SETTINGS, { marginTop: current && !collapsed && current.setupStep >= 8 ? 8 : 'auto' })}
+      {repliesAloud && (
+        <button
+          type="button"
+          className="er-navbtn"
+          aria-pressed={on}
+          aria-label={collapsed ? `Replies aloud ${on ? 'on' : 'off'}` : undefined}
+          title={on ? "Agents' replies are read aloud. Click to switch off for now." : "Agents' replies aren't read aloud. Click to switch back on."}
+          style={{ marginTop: bottom }}
+          onClick={() => voice.setMuted(on)}
+        >
+          <NavIcon name={on ? 'speaker' : 'speakerOff'} />
+          {!collapsed && (
+            <span style={{ flex: 1, display: 'flex', justifyContent: 'space-between' }}>
+              Replies aloud<span style={{ opacity: 0.8 }}>{on ? 'On' : 'Off'}</span>
+            </span>
+          )}
+        </button>
+      )}
+      {link(SETTINGS, { marginTop: repliesAloud ? 4 : bottom })}
       <button
         type="button"
         className="er-navbtn er-collapse"

@@ -34,6 +34,7 @@ const KIND_LABELS: Record<StageConfig['kind'], string> = {
   prove: 'Prove',
   review: 'Review',
   'intelligent-review': 'Intelligent review',
+  'interactive-review': 'Interactive review',
   pr: 'Pull requests',
   ci: 'Watch CI',
   custom: 'Custom'
@@ -47,7 +48,8 @@ const DONE_LABELS: Record<DoneWhen, string> = {
   'review-pass': 'Its verdict passes, then you check it',
   'prs-ready': 'The pull requests are open',
   'prs-merged': 'The pull requests are merged',
-  'prs-green': 'Every required check is green'
+  'prs-green': 'Every required check is green',
+  walkthrough: 'You finish the walkthrough'
 }
 
 /** The colour beside each stage in the strip, as in the screens canvas. */
@@ -57,6 +59,7 @@ const STAGE_COLOURS: Record<StageConfig['kind'], string> = {
   prove: '#F4A6C0',
   review: '#9DB4F2',
   'intelligent-review': '#B3D98C',
+  'interactive-review': '#F7C59F',
   pr: '#F2D06B',
   ci: '#76E1EF',
   custom: '#C9B8F0'
@@ -378,6 +381,7 @@ function StageEditor({ stage, stages, crew, onChange, onMove, onRemove }: { stag
 function AddStageMenu({ stages, onPick, onCancel }: { stages: StageConfig[]; onPick: (template: StageTemplate) => void; onCancel: () => void }): ReactElement {
   const hasPr = stages.some((stage) => stage.kind === 'pr')
   const hasNotes = stages.some((stage) => stage.kind === 'intelligent-review')
+  const hasWalkthrough = stages.some((stage) => stage.kind === 'interactive-review')
   return (
     <div role="group" aria-label="Add a stage" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
       <span className="muted" style={{ fontSize: 13 }}>
@@ -406,6 +410,15 @@ function AddStageMenu({ stages, onPick, onCancel }: { stages: StageConfig[]; onP
         onClick={() => onPick('intelligent-review')}
       >
         Intelligent review
+      </button>
+      <button
+        type="button"
+        className="er-btn er-btn-sm"
+        disabled={hasWalkthrough}
+        title={hasWalkthrough ? 'There can only be one Interactive review stage' : 'A guide takes you through the change out loud before anything is pushed. Put it after Review and before Pull requests.'}
+        onClick={() => onPick('interactive-review')}
+      >
+        Interactive review
       </button>
       <button type="button" className="er-btn er-btn-sm" disabled={hasPr} title={hasPr ? 'There can only be one Pull requests stage' : undefined} onClick={() => onPick('pr')}>
         Pull requests

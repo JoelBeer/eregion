@@ -1,5 +1,6 @@
 import type { ChildProcess } from 'node:child_process'
 import type { Runtime } from '@shared/types'
+import type { Pty, TerminalOptions } from './pty'
 
 /**
  * The runner for a runtime; given the project, its commands act as the project's GitHub account (its git and
@@ -48,6 +49,12 @@ export interface Runner {
   /** Converts a path inside the runtime to one the host can open, and back. */
   toHostPath(path: string): string
   fromHostPath(path: string): string
+  /**
+   * Starts the user's own shell, logged in and interactive, on a pseudo-terminal, for the terminal panel. Always
+   * the shell, never a command, so nothing can ask for a terminal running something else. The runners have it;
+   * wrappers and fakes may not.
+   */
+  openTerminal?(options: TerminalOptions): Pty
 }
 
 /**

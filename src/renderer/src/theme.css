@@ -23,6 +23,37 @@
   /* Code views (diffs, patches, outputs) stay dark in both themes. */
   --code-bg: var(--forge-900);
   --code-region-bg: #0a3d5a;
+  /* The terminal panel: its background, text, cursor and selection, then the 16 terminal colours, made from the
+     design system's colours. Light text too faint on white is darkened by the terminal itself (contrast 4.5:1). */
+  --term-bg: var(--surface-0, #ffffff);
+  --term-fg: var(--ink-900, #12263a);
+  --term-cursor: var(--primary-600, #0b6594);
+  --term-selection: rgba(11, 101, 148, 0.22);
+  --term-black: #12263a;
+  --term-red: #b42318;
+  --term-green: #3e7f2b;
+  --term-yellow: #92400e;
+  --term-blue: #0b6594;
+  --term-magenta: #8a5fd9;
+  --term-cyan: #0e7c86;
+  --term-white: #8fa6b2;
+  --term-bright-black: #4d5b6e;
+  --term-bright-red: #d92d20;
+  --term-bright-green: #5fa33a;
+  --term-bright-yellow: #c99a1e;
+  --term-bright-blue: #2f8fb8;
+  --term-bright-magenta: #a77fe8;
+  --term-bright-cyan: #0f86c2;
+  --term-bright-white: #d5dce6;
+  /* Tag family chips and graph lanes: the crew accent on light, the lighter head colour on dark. */
+  --tag-ember-text: var(--crew-ember-accent);
+  --tag-teal-text: var(--crew-teal-accent);
+  --tag-periwinkle-text: var(--crew-periwinkle-accent);
+  --tag-brass-text: var(--crew-brass-accent);
+  --tag-sky-text: var(--crew-sky-accent);
+  --tag-rose-text: var(--crew-rose-accent);
+  --tag-moss-text: var(--crew-moss-accent);
+  --tag-lilac-text: var(--crew-lilac-accent);
 }
 
 :root[data-theme='dark'] {
@@ -64,6 +95,34 @@
   --crew-rose-tint: #3b1f29;
   --crew-moss-tint: #23331a;
   --crew-lilac-tint: #2c2240;
+  --term-bg: var(--surface-0);
+  --term-fg: var(--ink-900);
+  --term-cursor: #76e1ef;
+  --term-selection: rgba(118, 225, 239, 0.25);
+  --term-black: #2a3b49;
+  --term-red: #ff8f84;
+  --term-green: #a8d97a;
+  --term-yellow: #f2c46d;
+  --term-blue: #7cc6e6;
+  --term-magenta: #c6a6f2;
+  --term-cyan: #5fc4b8;
+  --term-white: #d6ecef;
+  --term-bright-black: #6b7f8f;
+  --term-bright-red: #ffb4a8;
+  --term-bright-green: #c4ea9f;
+  --term-bright-yellow: #f8dc9c;
+  --term-bright-blue: #a9dcf2;
+  --term-bright-magenta: #dcc8f8;
+  --term-bright-cyan: #9fe8d8;
+  --term-bright-white: #ffffff;
+  --tag-ember-text: var(--crew-ember-head);
+  --tag-teal-text: var(--crew-teal-head);
+  --tag-periwinkle-text: var(--crew-periwinkle-head);
+  --tag-brass-text: var(--crew-brass-head);
+  --tag-sky-text: var(--crew-sky-head);
+  --tag-rose-text: var(--crew-rose-head);
+  --tag-moss-text: var(--crew-moss-head);
+  --tag-lilac-text: var(--crew-lilac-head);
   --nav-active-bg: #1e3a4d;
   --nav-active-text: #ffffff;
   --chip-text: #cdeff6;

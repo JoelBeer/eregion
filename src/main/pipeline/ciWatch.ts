@@ -1,13 +1,22 @@
 import type { PrCheck } from '@shared/integrations'
 import type { Repo } from '@shared/model'
 import { parseCiFix } from '@shared/outputs'
-import { checkIgnored, DEFAULT_CI, type CiSettings, type StageConfig } from '@shared/pipeline'
+import { checkIgnored, DEFAULT_CI, walksThroughFixes, type CiSettings, type StageConfig } from '@shared/pipeline'
 import type { Ticket } from '@shared/tickets'
 import type { GitHub } from '../integrations/github'
 import { commitAll, gitIn, pushBranch } from '../workspace/git'
 import { commitRules } from '../workspace/commitRules'
 import { conventionalSubject } from '@shared/commits'
 import type { PipelineEngine } from './engine'
+import type { HeldFix } from '../walkthroughs/manager'
+
+/** What Watch CI needs from Interactive review: fixes made on the scratch branch, held for a walkthrough before they're pushed. */
+export interface FixWalkthroughs {
+  isOpen(ticketId: number): boolean
+  scratchForFix(ticket: Ticket, worktree: { path: string; repoId: number }): Promise<void>
+  leaveScratch(ticket: Ticket, worktree: { path: string; repoId: number; branch: string | null }): Promise<void>
+  holdFix(ticket: Ticket, stage: StageConfig, fix: HeldFix): Promise<void>
+}
 import type { PrStore, StoredPr } from './prs'
 
 const TICK_MS = 15_000
@@ -29,6 +38,8 @@ export function checkChanges(before: PrCheck[], after: PrCheck[]): string | null
 export class CiWatcher {
   private timer: ReturnType<typeof setInterval> | null = null
   private readonly lastCheck = new Map<number, number>()
+  /** Set once the walkthroughs exist: with an Interactive review stage in the pipeline, fixes wait for one. */
+  walkthroughs: FixWalkthroughs | null = null
 
   constructor(
     private readonly engine: PipelineEngine,
@@ -69,7 +80,7 @@ export class CiWatcher {
   /** Tickets sitting in Watch CI that aren't stopped and have no fix running. */
   private watching(): Ticket[] {
     const tickets = this.deps.projects.list().flatMap((project) => this.deps.tickets.list(project.id))
-    return tickets.filter((ticket) => this.engine.stage(ticket)?.kind === 'ci' && !ticket.stopReason && ticket.status !== 'done')
+    return tickets.filter((ticket) => this.engine.stage(ticket)?.kind === 'ci' && !ticket.stopReason && ticket.status !== 'done' && !this.walkthroughs?.isOpen(ticket.id))
   }
 
   async tick(): Promise<void> {
@@ -90,7 +101,7 @@ export class CiWatcher {
       this.lastCheck.set(ticketId, this.now())
       const ticket = this.deps.tickets.get(ticketId)
       const stage = this.engine.stage(ticket)
-      if (stage?.kind !== 'ci' || ticket.stopReason || ticket.currentRunId !== null) return
+      if (stage?.kind !== 'ci' || ticket.stopReason || ticket.currentRunId !== null || this.walkthroughs?.isOpen(ticketId)) return
       const settings = this.settings(stage)
       const project = this.engine.project(ticket)
       const runner = this.engine.runner(project)
@@ -284,12 +295,17 @@ export class CiWatcher {
     const asked = note?.trim()
     this.deps.tickets.log(ticket.id, 'pipeline', asked ? `You asked for a fix of ${check.name} on ${label} (attempt ${attempt}).` : `${check.name} failed again on ${label}. Fix attempt ${attempt} of ${settings.maxAttempts}.`)
     const withNote = asked ? `${prompt}\n\nFrom ${this.deps.settings.userName()}, who asked for this attempt:\n${asked}` : prompt
+    // With an Interactive review stage, the fix is made on the scratch branch and held for a walkthrough before it's committed to the ticket branch and pushed.
+    const held = this.walkthroughs && walksThroughFixes(this.engine.stages(ticket)) ? this.walkthroughs : null
+    if (held) await held.scratchForFix(ticket, worktree)
+    const back = (): Promise<void> => (held ? held.leaveScratch(this.deps.tickets.get(ticket.id), worktree).catch(() => undefined) : Promise.resolve())
     await this.engine.startRun(ticket, stage, { cwd, prompt: withNote, profile: 'ci-fix', crew }, async (current, runId) => {
       const text = await this.engine.readOutput(current, 'ci-fix.json')
       const { fix, problems } = text === null ? { fix: null, problems: ["ci-fix.json wasn't written"] } : parseCiFix(text, { pr: label, check: check.name, attempt })
       if (!fix) {
         if (this.engine.requestFix(runId, 'ci-fix.json', problems)) return
         this.engine.endRun(current)
+        await back()
         this.prs.finishAttempt(pr.id, attempt, 'needs-you', runId)
         this.engine.stop(this.deps.tickets.get(current.id), 'stuck', `ci-fix.json isn't valid after one fix request: ${problems.join('; ')}`)
         return
@@ -297,6 +313,7 @@ export class CiWatcher {
       const ended = this.engine.endRun(current)
       await this.engine.keepHistory(ended, 'ci-fix.json', `ci-fix-${pr.repo}-${attempt}.json`)
       if (fix.result === 'needs-you') {
+        await back()
         this.prs.finishAttempt(pr.id, attempt, 'needs-you', runId)
         this.engine.stop(ended, 'ci_needs_you', `${check.name} on ${label}: ${fix.cause}`)
         return
@@ -306,8 +323,14 @@ export class CiWatcher {
       const subject = rules.conventional ? conventionalSubject('fix', ended.key, `fix ${check.name} (ci attempt ${attempt})`) : `${ended.key}: fix ${check.name} (CI attempt ${attempt})`
       const sha = await commitAll(runner, worktree.path, subject, `${fix.cause}\n\n${fix.note}`.trim())
       if (!sha) {
+        await back()
         this.prs.finishAttempt(pr.id, attempt, 'needs-you', runId)
         this.engine.stop(ended, 'ci_needs_you', `The fix for ${check.name} on ${label} changed no files`)
+        return
+      }
+      if (held) {
+        const checkpoint = (await gitIn(runner, worktree.path, ['rev-parse', 'HEAD'])).trim()
+        await held.holdFix(ended, stage, { prId: pr.id, pr: label, repoId: repo.id, check: check.name, attempt, runId, log, notes: `${fix.cause}\n\n${fix.note}`.trim(), checkpoint, subject, body: `${fix.cause}\n\n${fix.note}`.trim() })
         return
       }
       const behindNow = await this.engine.pullFromOrigin(ended, [worktree])

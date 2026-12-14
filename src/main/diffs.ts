@@ -14,7 +14,11 @@ export interface DiffTarget {
   runner: Runner
   path: string
   base: string
+  /** What the diff runs to: HEAD of the worktree unless set (a commit or tag, for the Git screen's diffs). */
+  head?: string
   branch: string | null
+  /** False where no worktree holds the files, so a language server can't follow the code. */
+  navigable?: boolean
 }
 
 /** Finds a diff subject's repos (`ticket:<id>` or `review:<id>`). */
@@ -26,12 +30,13 @@ export type DiffTargets = (subject: string) => Promise<DiffTarget[]>
  */
 export async function readRepoDiff(db: Db, subject: string, target: DiffTarget, extra?: (file: ParsedDiffFile) => Pick<DiffFile, 'fixes' | 'note'>): Promise<RepoDiff> {
   const { repo, runner, path, base, branch } = target
+  const to = target.head ?? 'HEAD'
   try {
     const viewed = viewedBlobs(db, subject)
-    const head = await gitIn(runner, path, ['rev-parse', 'HEAD'])
-    const parsed = parseDiff(await branchDiff(runner, path, base))
+    const head = await gitIn(runner, path, ['rev-parse', to])
+    const parsed = parseDiff(await branchDiff(runner, path, base, to))
     const present = parsed.filter((file) => file.status !== 'deleted').map((file) => file.path)
-    const [blobs, attributes] = await Promise.all([blobsAt(runner, path, 'HEAD', present), generatedByAttributes(runner, path, parsed.map((file) => file.path))])
+    const [blobs, attributes] = await Promise.all([blobsAt(runner, path, to, present), generatedByAttributes(runner, path, parsed.map((file) => file.path))])
     const files: DiffFile[] = parsed.map((file) => {
       const blob = file.status === 'deleted' ? DELETED_BLOB : (blobs.get(file.path)?.blob ?? DELETED_BLOB)
       return {
@@ -53,13 +58,14 @@ export async function readRepoDiff(db: Db, subject: string, target: DiffTarget, 
 /** Both sides of a changed file: at the merge base (under `oldPath` for a rename) and at HEAD. */
 export async function readDiffFile(target: DiffTarget, file: string, oldPath: string | null): Promise<DiffFileContents> {
   const { runner, path, base } = target
+  const to = target.head ?? 'HEAD'
   const original = oldPath ?? file
-  const start = await mergeBase(runner, path, base)
-  const [before, after] = await Promise.all([blobsAt(runner, path, start, [original]), blobsAt(runner, path, 'HEAD', [file])])
+  const start = await mergeBase(runner, path, base, to)
+  const [before, after] = await Promise.all([blobsAt(runner, path, start, [original]), blobsAt(runner, path, to, [file])])
   const language = languageForPath(file)
   const sizes = [before.get(original)?.size ?? 0, after.get(file)?.size ?? 0]
   if (sizes.some((size) => size > DIFF_FILE_LIMIT)) return { original: null, modified: null, language, tooLarge: true, binary: false }
-  const [originalText, modifiedText] = await Promise.all([before.has(original) ? fileAt(runner, path, start, original) : null, after.has(file) ? fileAt(runner, path, 'HEAD', file) : null])
+  const [originalText, modifiedText] = await Promise.all([before.has(original) ? fileAt(runner, path, start, original) : null, after.has(file) ? fileAt(runner, path, to, file) : null])
   const binary = [originalText, modifiedText].some((text) => text?.includes('\0'))
   if (binary) return { original: null, modified: null, language, tooLarge: true, binary: true }
   return { original: originalText, modified: modifiedText, language, tooLarge: false, binary: false }

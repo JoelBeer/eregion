@@ -2,7 +2,10 @@ import type { ChildProcess } from 'node:child_process'
 import { access, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, posix, win32 } from 'node:path'
 import type { Runtime } from '@shared/types'
-import { commandEnvironment, needsLoginShell } from './environment'
+import { userInfo } from 'node:os'
+import { terminalEnvironment } from '@shared/terminal'
+import { commandEnvironment, defaultShell, needsLoginShell, withoutAppOnly } from './environment'
+import { startPty, type Pty, type PtySpawn, type TerminalOptions } from './pty'
 import { collect, start } from './process'
 import { posixKillTree, type ExecOptions, type ExecResult, type Runner } from './types'
 
@@ -10,7 +13,30 @@ import { posixKillTree, type ExecOptions, type ExecResult, type Runner } from '.
 export class NativeRunner implements Runner {
   readonly runtime: Runtime = { kind: 'native' }
 
-  constructor(private readonly platform: NodeJS.Platform = process.platform) {}
+  constructor(
+    private readonly platform: NodeJS.Platform = process.platform,
+    private readonly spawnPty?: PtySpawn
+  ) {}
+
+  /**
+   * The user's shell as iTerm starts it, logged in and interactive (`-il`), so it reads its own startup files. Its
+   * environment is what Eregion was opened with, not the login environment commands get: the shell builds that
+   * itself, and layering it on top would put every PATH entry in twice. On Windows, PowerShell.
+   */
+  openTerminal(options: TerminalOptions): Pty {
+    const env = terminalEnvironment(withoutAppOnly(process.env), options)
+    if (this.platform === 'win32') {
+      return startPty({ file: process.env.EREGION_POWERSHELL || 'powershell.exe', args: ['-NoLogo'], cwd: options.cwd, env, cols: options.cols, rows: options.rows }, this.spawnPty)
+    }
+    let account: string | undefined
+    try {
+      account = userInfo().shell ?? undefined
+    } catch {
+      account = undefined
+    }
+    const shell = process.env.SHELL || account || defaultShell(this.platform)
+    return startPty({ file: shell, args: ['-il'], cwd: options.cwd, env, cols: options.cols, rows: options.rows }, this.spawnPty)
+  }
 
   exec(argv: string[], options: ExecOptions = {}): Promise<ExecResult> {
     const [file, ...args] = argv

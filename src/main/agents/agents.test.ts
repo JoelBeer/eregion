@@ -33,6 +33,14 @@ describe('parseClaudeLine (lines captured from Claude Code 2.1.303)', () => {
     ).toEqual([{ kind: 'result', ok: true, text: 'DONE', costUsd: 0.00239112, usage: { input: 10434, output: 85, cached: 26222 }, turns: 2 }])
   })
 
+  it('reads a reply as it streams in (--include-partial-messages), but not a helper agent\'s', () => {
+    expect(parseClaudeLine('{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}},"session_id":"0c43","parent_tool_use_id":null}')).toEqual([{ kind: 'delta', text: '', start: true }])
+    expect(parseClaudeLine('{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"The sea is a"}},"session_id":"0c43","parent_tool_use_id":null}')).toEqual([{ kind: 'delta', text: 'The sea is a' }])
+    expect(parseClaudeLine('{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{"}},"parent_tool_use_id":null}')).toEqual([])
+    expect(parseClaudeLine('{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"x"}},"parent_tool_use_id":"toolu_9"}')).toEqual([])
+    expect(parseClaudeLine('{"type":"stream_event","event":{"type":"message_stop"},"parent_tool_use_id":null}')).toEqual([])
+  })
+
   it('ignores rate limit events, helper agents and other noise', () => {
     expect(parseClaudeLine('{"type":"rate_limit_event","rate_limit_info":{"status":"allowed"}}')).toEqual([])
     expect(parseClaudeLine('{"type":"assistant","message":{"content":[{"type":"text","text":"x"}]},"parent_tool_use_id":"toolu_9"}')).toEqual([])
@@ -92,6 +100,37 @@ describe.skipIf(process.platform === 'win32')('AgentSession with a fake Claude C
     expect(outcome).toMatchObject({ state: 'done', sessionId: 'fake-session-1', lastText: 'You said: write notes.md hello.', costUsd: 0.01, usage: { input: 105, output: 20, cached: 50 } })
     expect(await readFile(join(cwd, 'notes.md'), 'utf8')).toBe('hello')
     expect(session.events.map((event: AgentEvent) => event.kind)).toEqual(['init', 'tool', 'tool-result', 'text', 'result'])
+  })
+
+  it('shows the first prompt as your message, marked dictated when it was spoken', async () => {
+    const spoken = await run('hello', { recordPrompt: true, promptDictated: true })
+    await spoken.session.done
+    expect(spoken.session.events.filter((event) => event.kind === 'user')).toEqual([{ kind: 'user', text: 'hello', dictated: true, delivery: 'now' }])
+    const typed = await run('hello', { recordPrompt: true })
+    await typed.session.done
+    expect(typed.session.events.filter((event) => event.kind === 'user')).toEqual([{ kind: 'user', text: 'hello', dictated: false, delivery: 'now' }])
+  })
+
+  it('passes on a reply as it streams in, without keeping the pieces', async () => {
+    const { session } = await run('hello there')
+    const pieces: { text: string; start?: boolean }[] = []
+    session.on('delta', (delta: { text: string; start?: boolean }) => pieces.push(delta))
+    await session.done
+    expect(pieces[0]).toEqual({ kind: 'delta', text: '', start: true })
+    expect(pieces.map((piece) => piece.text).join('')).toBe('You said: hello there.')
+    expect(session.events.map((event: AgentEvent) => event.kind)).toEqual(['init', 'text', 'result'])
+  })
+
+  it("sends a note with a message (talk mode's) without showing it as part of the message", async () => {
+    const first = await run('hello', { recordPrompt: true, promptDictated: true, promptNote: 'Answer briefly.' })
+    const outcome = await first.session.done
+    expect(outcome.lastText).toBe('You said: hello\n\nAnswer briefly..')
+    expect(first.session.events.filter((event) => event.kind === 'user')).toEqual([{ kind: 'user', text: 'hello', dictated: true, delivery: 'now' }])
+    const later = await run('slow')
+    await new Promise((done) => setTimeout(done, 300))
+    later.session.send('and this', 'now', true, 'Answer briefly.')
+    expect((await later.session.done).lastText).toBe('You said: and this\n\nAnswer briefly..')
+    expect(later.session.events.filter((event) => event.kind === 'user')).toEqual([{ kind: 'user', text: 'and this', dictated: true, delivery: 'now' }])
   })
 
   it('delivers a "send now" message during a turn, then ends after it', async () => {

@@ -13,7 +13,7 @@ export const SETUP_STEP_LABELS: Record<SetupStep, string> = {
   test: 'Test run'
 }
 
-export const TICKET_TABS = ['conversation', 'proof', 'outputs', 'diff', 'log'] as const
+export const TICKET_TABS = ['conversation', 'proof', 'outputs', 'diff', 'git', 'log'] as const
 export type TicketTab = (typeof TICKET_TABS)[number]
 
 export type Route =
@@ -29,6 +29,8 @@ export type Route =
   | { name: 'forge'; projectId: number; chatId: number | null }
   | { name: 'reviews'; projectId: number }
   | { name: 'review'; projectId: number; reviewId: number }
+  | { name: 'git'; projectId: number; repoId: number | null }
+  | { name: 'git-compare'; projectId: number; repoId: number; from: string; to: string }
   | { name: 'crew'; view: 'list' | 'new' | 'catalogue' | 'edit'; id: number | null }
 
 export function parseRoute(hash: string): Route {
@@ -47,6 +49,13 @@ export function parseRoute(hash: string): Route {
       if (Number.isInteger(id) && parts[2] === 'reviews') {
         const reviewId = Number(parts[3])
         return parts[3] && Number.isInteger(reviewId) ? { name: 'review', projectId: id, reviewId } : { name: 'reviews', projectId: id }
+      }
+      if (Number.isInteger(id) && parts[2] === 'git') {
+        const repoId = Number(parts[3])
+        if (parts[3] && Number.isInteger(repoId) && parts[4] === 'compare' && parts[5] && parts[6]) {
+          return { name: 'git-compare', projectId: id, repoId, from: decodeURIComponent(parts[5]), to: decodeURIComponent(parts[6]) }
+        }
+        return { name: 'git', projectId: id, repoId: parts[3] && Number.isInteger(repoId) ? repoId : null }
       }
       if (Number.isInteger(id) && parts[2] === 'forge') return { name: 'forge', projectId: id, chatId: Number.isInteger(Number(parts[3])) && parts[3] ? Number(parts[3]) : null }
       if (Number.isInteger(id) && parts[2] === 'tickets' && Number.isInteger(Number(parts[3]))) {
@@ -92,6 +101,10 @@ export function href(route: Route): string {
       return `#/projects/${route.projectId}/reviews`
     case 'review':
       return `#/projects/${route.projectId}/reviews/${route.reviewId}`
+    case 'git':
+      return `#/projects/${route.projectId}/git${route.repoId ? `/${route.repoId}` : ''}`
+    case 'git-compare':
+      return `#/projects/${route.projectId}/git/${route.repoId}/compare/${encodeURIComponent(route.from)}/${encodeURIComponent(route.to)}`
     case 'forge':
       return `#/projects/${route.projectId}/forge${route.chatId ? `/${route.chatId}` : ''}`
     case 'crew':

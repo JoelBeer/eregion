@@ -1,11 +1,13 @@
 import type { AgentReviewBrief } from '@shared/agentReview'
 import type { EregionApi } from '@shared/api'
 import { parseDiffSubject, reviewSubject } from '@shared/diffReview'
+import { parseGitSubject } from '@shared/git'
 import type { Project, Repo } from '@shared/model'
 import { isNewComment, parsePrLink, reviewSlug, type PrConversation, type RepoThreads, type Review, type ReviewSummary } from '@shared/reviews'
 import type { Ticket } from '@shared/tickets'
 import type { Db } from '../db'
 import { readDiffFile, readRepoDiff, type DiffTarget, type DiffTargets } from '../diffs'
+import { parseWalkthroughSubject } from '@shared/walkthrough'
 import { setViewed } from '../diffViews'
 import { FeedbackStore } from '../feedbackStore'
 import type { GitHubReviews } from '../integrations/githubReviews'
@@ -39,6 +41,8 @@ export type ReviewsApi = Pick<
 >
 
 export interface ReviewsDeps {
+  /** The Git screen's diffs (a commit, or a compare of two tags), which read from the repo's own checkout. */
+  gitTargets?: DiffTargets
   db: Db
   store: ReviewStore
   projects: ProjectStore
@@ -53,6 +57,8 @@ export interface ReviewsDeps {
   changed(projectId: number): void
   /** The latest agent review of a review, for the list. */
   agentBrief?(reviewId: number): AgentReviewBrief | null
+  /** A walkthrough's diff (`walkthrough:<id>`, or one change's `walkthrough:<id>:<change>`). */
+  walkthroughTargets?(id: number, change: string | null): Promise<DiffTarget[]>
 }
 
 /** Where a PR lives, with the runner (as the project's GitHub account) and folder to run gh in. */
@@ -89,6 +95,9 @@ export function createReviewsApi(deps: ReviewsDeps): ReviewsApi & { diffTargets:
   }
 
   const targets = async (subject: string): Promise<DiffTarget[]> => {
+    if (deps.gitTargets && parseGitSubject(subject)) return deps.gitTargets(subject)
+    const walk = parseWalkthroughSubject(subject)
+    if (walk && deps.walkthroughTargets) return deps.walkthroughTargets(walk.id, walk.change)
     const { kind, id } = parseDiffSubject(subject)
     return kind === 'ticket' ? deps.ticketTargets(tickets.get(id)) : reviewTargets(store.get(id))
   }
@@ -260,7 +269,7 @@ export function createReviewsApi(deps: ReviewsDeps): ReviewsApi & { diffTargets:
     },
 
     setDiffViewed: async (subject, repo, path, blob, viewed) => {
-      parseDiffSubject(subject)
+      if (!parseGitSubject(subject)) parseDiffSubject(subject)
       setViewed(db, subject, repo, path, blob, viewed)
     },
 

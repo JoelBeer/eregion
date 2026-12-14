@@ -1,5 +1,7 @@
 import { useEffect, useState, type ReactElement } from 'react'
-import { HOLD_TO_TALK, LANGUAGES, WHISPER_SIZES, type WhisperSize } from '@shared/voice'
+import { SPEAK_REPLIES, SPEECH_RATES, TALK_PAUSES, voiceLabel, voicesFor, type SpeakReplies } from '@shared/speech'
+import { QWEN_DOWNLOAD, QWEN_VOICES, qwenVoiceLabel } from '@shared/qwenVoice'
+import { HOLD_TO_TALK, LANGUAGES, WHISPER_SIZES, whisperDownload, type WhisperSize } from '@shared/voice'
 import { StatusPill, Switch } from '../../components/ui'
 import { DictationStatus, useDictation, useVoice } from '../../voice/voice'
 
@@ -58,6 +60,21 @@ export function VoiceSettings(): ReactElement {
   const { devices, refresh } = useMicrophones()
   const set = (patch: Partial<typeof settings>): void => voice.setSettings({ ...settings, ...patch })
   const named = devices.some((device) => device.label)
+  // A model downloaded for the processor, on a machine whose graphics chip could run it.
+  const quicker = voice.modelState === 'ready' && voice.running === 'q8' && voice.precision !== null && voice.precision !== 'q8' && !voice.gpuFailed
+  const runsAs = voice.running ?? voice.precision
+  const where =
+    voice.modelState === 'checking' || !voice.precision
+      ? null
+      : runsAs !== 'q8'
+        ? 'Runs on the graphics chip.'
+        : voice.gpuFailed
+          ? "Runs on the processor: the graphics chip couldn't run it."
+          : voice.precision === 'q8'
+            ? 'Runs on the processor: no graphics chip it can use was found.'
+            : quicker
+              ? 'Runs on the processor. The graphics chip version transcribes about four times faster, and you can keep dictating while it downloads.'
+              : 'Runs on the processor.'
   const state = {
     checking: { status: 'neutral' as const, label: 'Checking…' },
     missing: { status: 'neutral' as const, label: 'Not downloaded' },
@@ -106,7 +123,7 @@ export function VoiceSettings(): ReactElement {
                 <input type="radio" name="size" checked={settings.size === size} onChange={() => set({ size })} />
                 {WHISPER_SIZES[size].label}
                 <span className="muted" style={{ fontSize: 13 }}>
-                  {WHISPER_SIZES[size].download}
+                  {whisperDownload(size, voice.precision ?? 'q8')}
                 </span>
               </label>
             ))}
@@ -118,7 +135,12 @@ export function VoiceSettings(): ReactElement {
             <div style={{ display: 'flex', gap: 8 }}>
               {(voice.modelState === 'missing' || voice.modelState === 'error') && (
                 <button type="button" className="er-btn er-btn-primary" onClick={voice.download}>
-                  Download {WHISPER_SIZES[settings.size].download.replace('about ', '')}
+                  Download {voice.downloadSize.replace('about ', '')}
+                </button>
+              )}
+              {quicker && (
+                <button type="button" className="er-btn er-btn-primary" onClick={voice.download}>
+                  Download the graphics chip version ({voice.downloadSize.replace('about ', '')})
                 </button>
               )}
               {voice.modelState === 'ready' && (
@@ -127,6 +149,7 @@ export function VoiceSettings(): ReactElement {
                 </button>
               )}
             </div>
+            {where && <span style={{ fontSize: 13 }}>{where}</span>}
             <span className="muted" style={{ fontSize: 13 }}>
               Downloads once from Hugging Face and stays in Eregion's app data. English uses the English-only model, which is more accurate for English.
             </span>
@@ -170,6 +193,218 @@ export function VoiceSettings(): ReactElement {
           <TryIt onHeard={refresh} />
         </>
       )}
+
+      <SpokenReplies />
+      <QwenVoicePanel />
+      {settings.engine === 'whisper' && <TalkModeSettings />}
     </div>
+  )
+}
+
+const SAMPLE = 'I found why the login test fails: the session expires before the redirect. Shall I fix it and open a pull request?'
+
+/** Agents' replies read aloud: when, and in which voice (the system's own, or the Qwen voice). */
+function SpokenReplies(): ReactElement {
+  const voice = useVoice()
+  const { settings } = voice
+  const set = (patch: Partial<typeof settings>): void => voice.setSettings({ ...settings, ...patch })
+  const options = voicesFor(voice.voices, settings.language)
+  const onMac = navigator.platform.toLowerCase().startsWith('mac')
+  const qwenInstalled = voice.qwen?.state === 'installed'
+  const qwen = settings.speechEngine === 'qwen' && qwenInstalled
+  // The model's own list once it's loaded (in lower case), in the order Settings lists them: English first.
+  const known = QWEN_VOICES.map((option) => option.id.toLowerCase())
+  const rank = (id: string): number => (known.includes(id.toLowerCase()) ? known.indexOf(id.toLowerCase()) : known.length)
+  const qwenVoices = (voice.qwen?.state === 'installed' && voice.qwen.voices.length > 0 ? voice.qwen.voices : QWEN_VOICES.map((option) => option.id)).slice().sort((a, b) => rank(a) - rank(b))
+  const qwenVoice = qwenVoices.find((id) => id.toLowerCase() === settings.qwenVoice.toLowerCase()) ?? settings.qwenVoice
+  return (
+    <section className="panel" aria-label="Replies read aloud">
+      <h2 style={{ fontSize: 16 }}>Replies read aloud</h2>
+      <div style={{ display: 'grid', gridTemplateColumns: '170px minmax(0, 320px)', gap: '10px 12px', alignItems: 'center' }}>
+        <label className="muted" htmlFor="voice-speak">
+          Read replies
+        </label>
+        <select id="voice-speak" className="select" value={settings.speakReplies} onChange={(event) => set({ speakReplies: event.target.value as SpeakReplies })}>
+          {SPEAK_REPLIES.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+        <label className="muted" htmlFor="voice-engine">
+          Read in
+        </label>
+        <select id="voice-engine" className="select" value={qwen ? 'qwen' : 'system'} onChange={(event) => set({ speechEngine: event.target.value as 'system' | 'qwen' })}>
+          <option value="system">{onMac ? "Your Mac's voices" : "Your system's voices"}</option>
+          <option value="qwen" disabled={!qwenInstalled}>
+            The Qwen voice{qwenInstalled ? '' : ': install it below'}
+          </option>
+        </select>
+        <label className="muted" htmlFor="voice-voice">
+          Voice
+        </label>
+        {qwen ? (
+          <select id="voice-voice" className="select" value={qwenVoice} onChange={(event) => set({ qwenVoice: event.target.value })}>
+            {qwenVoices.map((id) => (
+              <option key={id} value={id}>
+                {qwenVoiceLabel(id)}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <select id="voice-voice" className="select" value={settings.speechVoice ?? ''} onChange={(event) => set({ speechVoice: event.target.value || null })}>
+            <option value="">Best available{voice.speechVoice && !settings.speechVoice ? `: ${voiceLabel(voice.speechVoice)}` : ''}</option>
+            {options.map((option) => (
+              <option key={option.voiceURI} value={option.voiceURI}>
+                {voiceLabel(option)}
+              </option>
+            ))}
+          </select>
+        )}
+        {!qwen && (
+          <>
+            <label className="muted" htmlFor="voice-rate">
+              Speed
+            </label>
+            <select id="voice-rate" className="select" value={settings.speechRate} onChange={(event) => set({ speechRate: Number(event.target.value) })}>
+              {SPEECH_RATES.map((rate) => (
+                <option key={rate.value} value={rate.value}>
+                  {rate.label}
+                </option>
+              ))}
+            </select>
+          </>
+        )}
+      </div>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+        <button type="button" className="er-btn" disabled={!qwen && !voice.speechVoice} onClick={() => (voice.speaking ? voice.stopSpeaking() : voice.speak(SAMPLE, true))}>
+          {voice.speaking ? 'Stop' : 'Hear it'}
+        </button>
+        {qwen && voice.qwen?.state === 'installed' && voice.qwen.running === 'starting' && <span className="muted" style={{ fontSize: 13 }}>Loading the Qwen voice: about 20 seconds, then it stays loaded.</span>}
+      </div>
+      <span className="muted" style={{ fontSize: 13 }}>
+        {
+          {
+            dictated: 'A reply is read when the message it answers was dictated. ',
+            sent: 'A reply is read when it answers a message you sent, typed or dictated; an agent working on its own, such as a stage, stays quiet until you write to it. ',
+            always: 'Every reply in the conversation you have open is read, including a stage describing its work. ',
+            off: 'Replies are read only in talk mode. '
+          }[settings.speakReplies]
+        }
+        Only the prose is read; code and tables stay on screen. Claude Code's replies are read a sentence at a time as they're written. Start talking, or press Esc in the message box, to stop one.{' '}
+        {qwen
+          ? 'The Qwen voice runs on this Mac and plays through Eregion.'
+          : onMac
+            ? 'For a more natural Mac voice, download a Premium voice in System Settings › Accessibility › Spoken Content › System voice › Manage Voices, then restart Eregion.'
+            : ''}
+      </span>
+      {settings.speechMuted && (
+        <span style={{ fontSize: 13 }}>
+          Switched off for now from the sidebar.{' '}
+          <button type="button" className="er-btn er-btn-sm" onClick={() => voice.setMuted(false)}>
+            Switch back on
+          </button>
+        </span>
+      )}
+      {!qwen && options.length === 0 && <span className="error-text">There's no system voice for this language.</span>}
+    </section>
+  )
+}
+
+/** Installs and removes the Qwen voice, with each step of the install as it happens. */
+function QwenVoicePanel(): ReactElement | null {
+  const voice = useVoice()
+  const status = voice.qwen
+  if (!status) return null
+  const pill: { status: 'passed' | 'settingUp' | 'idle' | 'failed'; label: string } =
+    status.state === 'installed'
+      ? { status: 'passed', label: status.running === 'ready' ? 'Installed · loaded' : status.running === 'starting' ? 'Installed · loading' : 'Installed' }
+      : status.state === 'installing'
+        ? { status: 'settingUp', label: 'Installing' }
+        : status.state === 'failed'
+          ? { status: 'failed', label: "Didn't install" }
+          : { status: 'idle', label: status.state === 'unsupported' ? 'Not available' : 'Not installed' }
+  return (
+    <section className="panel" aria-label="Qwen voice">
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <h2 style={{ fontSize: 16 }}>Qwen voice</h2>
+        <StatusPill status={pill.status}>{pill.label}</StatusPill>
+      </div>
+      <span className="muted" style={{ fontSize: 13 }}>
+        A more natural voice for replies: Alibaba's Qwen3-TTS, running on this Mac's chip through mlx-audio. It installs a Python of its own in Eregion's app data, so nothing else on your Mac changes, and Remove takes all of it. Only the words to read go to it, and nothing leaves your Mac once it's installed. It uses 2 to 3 GB of memory while loaded, and unloads after 15 minutes without speaking.
+      </span>
+      {status.state === 'unsupported' && <span style={{ fontSize: 13 }}>{status.reason}</span>}
+      {status.state === 'installing' && (
+        <>
+          <span style={{ fontSize: 13 }}>
+            {status.step}
+            {status.progress !== null ? ` · ${Math.round(status.progress * 100)}%` : '…'}
+          </span>
+          <div style={{ height: 8, borderRadius: 4, background: 'var(--divider-100)' }}>
+            {status.progress !== null ? <div style={{ width: `${Math.round(status.progress * 100)}%`, height: 8, borderRadius: 4, background: 'var(--primary-600)' }} /> : <div className="er-progress-busy" />}
+          </div>
+        </>
+      )}
+      {status.state === 'failed' && <span className="error-text">{status.error}</span>}
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+        {(status.state === 'missing' || status.state === 'failed') && (
+          <button type="button" className="er-btn er-btn-primary" onClick={() => void window.eregion.installQwenVoice()}>
+            {status.state === 'failed' ? 'Try again' : `Install (${QWEN_DOWNLOAD.replace('about ', '')})`}
+          </button>
+        )}
+        {status.state === 'installed' && voice.settings.speechEngine !== 'qwen' && (
+          <button type="button" className="er-btn er-btn-primary" onClick={() => voice.setSettings({ ...voice.settings, speechEngine: 'qwen' })}>
+            Read replies in it
+          </button>
+        )}
+        {(status.state === 'installed' || status.state === 'installing' || status.state === 'failed') && (
+          <button
+            type="button"
+            className="er-btn"
+            onClick={() => {
+              if (voice.settings.speechEngine === 'qwen') voice.setSettings({ ...voice.settings, speechEngine: 'system' })
+              void window.eregion.removeQwenVoice()
+            }}
+          >
+            {status.state === 'installing' ? 'Cancel' : 'Remove'}
+          </button>
+        )}
+        {status.state === 'installed' && status.sizeMb !== null && <span className="muted" style={{ fontSize: 13 }}>Takes {(status.sizeMb / 1000).toFixed(1)} GB</span>}
+      </div>
+    </section>
+  )
+}
+
+/** Talk mode: hands-free turns in a conversation, with the Talk button beside the mic. */
+function TalkModeSettings(): ReactElement {
+  const voice = useVoice()
+  const { settings } = voice
+  const set = (patch: Partial<typeof settings>): void => voice.setSettings({ ...settings, ...patch })
+  return (
+    <section className="panel" aria-label="Talk mode">
+      <h2 style={{ fontSize: 16 }}>Talk mode</h2>
+      <span className="muted" style={{ fontSize: 13 }}>
+        The Talk button beside the mic turns a conversation hands-free: the mic stays open, what you say is sent when you pause, and replies are read aloud. Your messages go with a note asking the agent to answer in a few spoken sentences, which works with any agent. Talking while it reads stops it.
+      </span>
+      <div style={{ display: 'grid', gridTemplateColumns: '170px minmax(0, 320px)', gap: '10px 12px', alignItems: 'center' }}>
+        <label className="muted" htmlFor="talk-pause">
+          Send after a pause
+        </label>
+        <select id="talk-pause" className="select" value={settings.talkPause} onChange={(event) => set({ talkPause: Number(event.target.value) })}>
+          {TALK_PAUSES.map((pause) => (
+            <option key={pause.value} value={pause.value}>
+              {pause.label}
+            </option>
+          ))}
+        </select>
+      </div>
+      <Switch label="I wear headphones, so the mic can listen while a system voice reads" checked={settings.talkHeadphones} onChange={(talkHeadphones) => set({ talkHeadphones })} />
+      <span className="muted" style={{ fontSize: 13 }}>
+        {voice.playsInApp
+          ? 'The Qwen voice plays through Eregion, where the mic’s echo cancelling can take it out, so you can usually talk over it without headphones.'
+          : "Your system's voice plays outside Eregion, where the mic would hear it, so without headphones talk mode waits for a reply to finish before it listens again. The Qwen voice doesn't have that problem."}
+      </span>
+      <Switch label="Say what the agent is doing while it works, such as “Run the unit tests”" checked={settings.talkNarrate} onChange={(talkNarrate) => set({ talkNarrate })} />
+    </section>
   )
 }

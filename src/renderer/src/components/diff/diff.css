@@ -59,3 +59,13 @@
   background: var(--primary-600, #0b6594);
   outline: none;
 }
+
+/* Interactive review: the lines the walkthrough is talking about. Code views stay dark in both themes. */
+.er-walk-highlight {
+  background: rgba(255, 196, 92, 0.16);
+}
+
+.er-walk-highlight-gutter {
+  border-left: 3px solid #ffc45c;
+  margin-left: 2px;
+}

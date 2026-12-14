@@ -23,13 +23,18 @@ export interface StartRun {
   settings?: string
   systemPrompt?: string
   resume?: string
+  forkSession?: boolean
   recordPrompt?: boolean | string
+  promptDictated?: boolean
   conversational?: boolean
   /** Replaces the agent CLI, for tests and the web preview. */
   command?: string[]
 }
 
 export type RunNotice = { type: 'run-event'; runId: number; event: AgentEvent } | { type: 'run-state'; runId: number; state: RunView['state']; queued: number }
+
+/** A piece of a reply as the agent writes it, for screens that read replies aloud. Not saved, and not for observers. */
+export type RunDelta = { type: 'run-delta'; runId: number; text: string; start: boolean }
 
 /** Starts agent runs, saves everything they do, and passes it on to screens as it happens. */
 export class AgentManager {
@@ -55,10 +60,12 @@ export class AgentManager {
 
   constructor(
     private readonly runs: RunStore,
-    private readonly notify: (notice: RunNotice) => void,
+    private readonly notify: (notice: RunNotice | RunDelta) => void,
     private readonly commandFor?: (crew: CrewMember) => string[] | undefined,
     /** Built-in and custom agents by id (Settings › Agents). */
-    private readonly connectorFor: (id: string) => AgentConnector | undefined = builtInConnector
+    private readonly connectorFor: (id: string) => AgentConnector | undefined = builtInConnector,
+    /** What goes with a message you spoke, unseen: talk mode's note asking for a spoken answer, while it's on. */
+    private readonly spokenNote: () => string | null = () => null
   ) {}
 
   /** The agent a crew member uses; one that's been removed is reported as such rather than guessed. */
@@ -102,7 +109,10 @@ export class AgentManager {
       settings: request.settings,
       systemPrompt: request.systemPrompt,
       resume: request.resume,
+      forkSession: request.forkSession,
       recordPrompt: request.recordPrompt,
+      promptDictated: request.promptDictated,
+      promptNote: request.promptDictated ? (this.spokenNote() ?? undefined) : undefined,
       conversational: request.conversational,
       command: request.command ?? this.commandFor?.(request.crew)
     }
@@ -119,6 +129,7 @@ export class AgentManager {
       if (event.kind === 'result' || event.kind === 'init') this.runs.markDelivered(run.id)
       this.tell({ type: 'run-event', runId: run.id, event })
     })
+    session.on('delta', (delta: { text: string; start?: boolean }) => this.notify({ type: 'run-delta', runId: run.id, text: delta.text, start: Boolean(delta.start) }))
     session.on('state', (state: RunView['state']) => {
       if (state === 'running' || state === 'waiting') this.runs.markDelivered(run.id)
       this.tell({ type: 'run-state', runId: run.id, state, queued: this.runs.queuedCount(run.id) })
@@ -162,7 +173,7 @@ export class AgentManager {
   send(runId: number, text: string, delivery: 'now' | 'queue', dictated = false): 'delivered' | 'queued' {
     const session = this.sessions.get(runId)
     if (!session) throw new Error('This run has ended')
-    const handled = session.send(text, delivery, dictated)
+    const handled = session.send(text, delivery, dictated, dictated ? (this.spokenNote() ?? undefined) : undefined)
     this.runs.addMessage(runId, text, delivery, dictated, handled)
     this.tell({ type: 'run-state', runId, state: session.state, queued: this.runs.queuedCount(runId) })
     return handled

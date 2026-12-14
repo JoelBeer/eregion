@@ -50,6 +50,8 @@ export function ticketAttention(ticket: Pick<Ticket, 'key' | 'stage' | 'status' 
       return `${ticket.key} is waiting for you to approve ${stage}`
     case 'manual-review':
       return `${ticket.key} is waiting for your check of ${stage}`
+    case 'walkthrough':
+      return stage === 'Watch CI' ? `${ticket.key} has a CI fix ready for your walkthrough before it's pushed` : `${ticket.key} is ready for your walkthrough`
     case 'ready-for-review':
       return `${ticket.key}'s PRs are open as drafts, waiting for you to mark them ready for review`
     default:

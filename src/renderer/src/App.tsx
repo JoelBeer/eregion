@@ -11,11 +11,14 @@ import { Forge } from './screens/Forge'
 import { Reviews } from './screens/reviews/Reviews'
 import { Home } from './screens/Home'
 import { ReviewScreen } from './screens/reviews/ReviewScreen'
+import { GitScreen } from './screens/git/GitScreen'
+import { Compare } from './screens/git/Compare'
 import { CrewScreen } from './screens/crew/Crew'
 import { Settings } from './screens/settings/Settings'
 import { ProjectSetup } from './screens/setup/ProjectSetup'
 import { TicketScreen } from './screens/ticket/TicketScreen'
 import { Welcome } from './screens/Welcome'
+import { TerminalPanel } from './components/terminal/TerminalPanel'
 
 const CURRENT_PROJECT_KEY = 'eregion.currentProject'
 
@@ -29,7 +32,7 @@ function readCurrentProject(): number | null {
 }
 
 function projectIdOf(route: Route): number | null {
-  return route.name === 'setup' || route.name === 'board' || route.name === 'ticket' || route.name === 'costs' || route.name === 'forge' || route.name === 'reviews' || route.name === 'review' ? route.projectId : null
+  return route.name === 'setup' || route.name === 'board' || route.name === 'ticket' || route.name === 'costs' || route.name === 'forge' || route.name === 'reviews' || route.name === 'review' || route.name === 'git' || route.name === 'git-compare' ? route.projectId : null
 }
 
 function activeNav(route: Route): NavId | null {
@@ -49,6 +52,9 @@ function activeNav(route: Route): NavId | null {
     case 'reviews':
     case 'review':
       return 'reviews'
+    case 'git':
+    case 'git-compare':
+      return 'git'
     case 'home':
       return 'home'
     case 'forge':
@@ -131,6 +137,12 @@ export function App(): ReactElement {
     case 'review':
       screen = <ReviewScreen key={route.reviewId} projectId={route.projectId} reviewId={route.reviewId} />
       break
+    case 'git':
+      screen = <GitScreen key={route.projectId} projectId={route.projectId} repoId={route.repoId} />
+      break
+    case 'git-compare':
+      screen = <Compare key={`${route.repoId}:${route.from}:${route.to}`} projectId={route.projectId} repoId={route.repoId} from={route.from} to={route.to} />
+      break
     case 'forge':
       screen = <Forge key={route.projectId} projectId={route.projectId} chatId={route.chatId} />
       break
@@ -146,7 +158,10 @@ export function App(): ReactElement {
   return (
     <Frame>
       <Sidebar projects={list} currentProjectId={current} active={activeNav(route)} />
-      <div style={{ flex: 1, minWidth: 0, overflowY: 'auto', display: 'flex' }}>{screen}</div>
+      <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex' }}>{screen}</div>
+        <TerminalPanel currentProjectId={current} />
+      </div>
     </Frame>
   )
 }

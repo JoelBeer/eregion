@@ -14,6 +14,8 @@
 //   "slow"                    takes two seconds (to test messages that arrive mid-turn)
 //   "fail"                    ends the turn with an error result
 //   anything else             is echoed back as "You said: <text>."
+// Replies are streamed a few words at a time before arriving whole, as Claude Code does with
+// --include-partial-messages.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -78,6 +80,13 @@ async function turn(text) {
     reply = `You said: ${text}.`
   }
   cost += 0.01
+  // The reply as it's written, a few words at a time (--include-partial-messages), then whole. EREGION_FAKE_WORD_MS
+  // spaces the pieces out, so the web preview can show a reply read aloud as it streams.
+  out({ type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }, parent_tool_use_id: null })
+  for (const piece of reply.match(/\S+\s*/g) ?? []) {
+    if (process.env.EREGION_FAKE_WORD_MS) await sleep(Number(process.env.EREGION_FAKE_WORD_MS))
+    out({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: piece } }, parent_tool_use_id: null })
+  }
   out({ type: 'assistant', message: { content: [{ type: 'text', text: reply }] } })
   out({ type: 'result', subtype: 'success', is_error: false, result: reply, total_cost_usd: cost, num_turns: 1, usage })
 }

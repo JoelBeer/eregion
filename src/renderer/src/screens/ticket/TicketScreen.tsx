@@ -1,9 +1,11 @@
+import { GitTab } from './GitTab'
+import { Walkthrough } from '../walkthrough/Walkthrough'
 import { usageLimitMessage } from '@shared/agent'
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { noCostLabel } from '@shared/connectors'
 import { ticketSubject } from '@shared/diffReview'
 import { SOURCE_NAMES } from '@shared/sources'
-import { hasProveStage, isGenericStage, sendBackTarget, writesChecks, writesSpec, type StageConfig } from '@shared/pipeline'
+import { hasProveStage, isGenericStage, opensOnStage, sendBackTarget, writesChecks, writesSpec, type StageConfig } from '@shared/pipeline'
 import { useConnectors } from '../../agents'
 import type { CrewMember, RunSummary } from '@shared/runs'
 import type { RepoDiff, TicketDetail, TicketOutputs } from '@shared/ticketDetail'
@@ -83,7 +85,8 @@ function runLabel(run: RunSummary, stages: StageConfig[], crew: CrewMember[]): s
   const stage = stages.find((item) => item.id === run.stage)
   const member = crew.find((item) => item.id === run.crewId)
   const pass = stage && isGenericStage(stage) ? ` ${run.loop}` : ''
-  return `${stage?.name ?? run.stage}${pass} · ${member?.name ?? run.model}`
+  const name = stage?.name ?? (run.stage === 'walkthrough-change' ? 'Walkthrough change' : run.stage === 'walkthrough-stops' ? 'Walkthrough stops' : run.stage)
+  return `${name}${pass} · ${member?.name ?? run.model}`
 }
 
 /** One output file: its name (and anything worth seeing at a glance) as a row that opens and closes it. */
@@ -365,9 +368,9 @@ export function TicketScreen({ projectId, ticketId, tab, thread = null }: { proj
   })
   const ticket = detail?.card.ticket
   const lastRun = detail?.runs.at(-1)
-  // The current stage has a screen of its own while no run of it is the latest: Watch CI, which mostly waits, and a
+  // The current stage has a screen of its own while nothing runs: Watch CI (its fix runs listed beside it), and a
   // stage whose environment is still being set up.
-  const stageHasOwnScreen = Boolean(ticket && ticket.stage !== 'backlog' && ticket.stage !== 'done' && ticket.currentRunId === null && lastRun && lastRun.stage !== ticket.stage)
+  const stageHasOwnScreen = Boolean(ticket && opensOnStage(ticket, detail?.stages.find((item) => item.id === ticket.stage)?.kind, lastRun?.stage))
   const onStage = selected === 'stage' || (selected === null && stageHasOwnScreen)
   // A finished ticket opens on its summary; its runs stay one click away.
   const runId = onStage ? null : typeof selected === 'number' ? selected : (ticket?.currentRunId ?? (ticket?.stage === 'done' ? null : (lastRun?.id ?? null)))
@@ -417,7 +420,9 @@ export function TicketScreen({ projectId, ticketId, tab, thread = null }: { proj
   const stageCrew = crewForStage(stage, crew)
   // Before a stage's agent starts, its screen is the environment being set up for it.
   const envPhase = detail.environment?.phase
-  const settingUp = onStage && stage?.workspace === 'ticket-worktrees' && stage.kind !== 'ci' && (ticket.status === 'running' || envPhase === 'setting-up' || envPhase === 'failed')
+  const settingUp = onStage && stage?.workspace === 'ticket-worktrees' && stage.kind !== 'ci' && (stage.kind !== 'interactive-review' || envPhase === 'setting-up' || envPhase === 'failed') && (ticket.status === 'running' || envPhase === 'setting-up' || envPhase === 'failed')
+  // Interactive review's own screen, and a CI fix held for its walkthrough.
+  const walking = onStage && (stage?.kind === 'interactive-review' || ticket.waitingFor === 'walkthrough' || (stage?.kind === 'ci' && ticket.status === 'running' && ticket.currentRunId === null))
   const session = (extras: { footer?: ReactNode; prefill?: { text: string; at: number } } = {}): ReactNode =>
     (ticket.stage !== 'done' || runId !== null) && (
       <>
@@ -440,6 +445,7 @@ export function TicketScreen({ projectId, ticketId, tab, thread = null }: { proj
     ...(outputs?.checks || outputs?.proof ? [{ id: 'proof' as const, label: 'Proof' }] : []),
     { id: 'outputs', label: 'Outputs' },
     { id: 'diff', label: 'Diff' },
+    { id: 'git', label: 'Git' },
     { id: 'log', label: 'Raw log' }
   ]
 
@@ -522,7 +528,7 @@ export function TicketScreen({ projectId, ticketId, tab, thread = null }: { proj
       {ticket.stage === 'done' && <DoneSummary prs={prs} runs={detail.runs} noChange={ticket.outcome === 'no-change'} />}
 
       <StopBanner ticket={ticket} crew={crewForStage(stage, crew)} />
-      <PrFeedback ticket={ticket} prs={prs} canSendBack={Boolean(stage && (stage.kind === 'pr' || stage.kind === 'ci' || ticket.waitingFor === 'manual-review' || ticket.waitingFor === 'approval'))} picking={picking} onPicking={setPicking} />
+      <PrFeedback ticket={ticket} prs={prs} canSendBack={Boolean(stage && (stage.kind === 'pr' || stage.kind === 'ci' || ticket.waitingFor === 'manual-review' || ticket.waitingFor === 'approval' || ticket.waitingFor === 'walkthrough'))} picking={picking} onPicking={setPicking} />
       {ticket.waitingFor === 'slot' && (
         <div style={{ padding: '12px 14px', borderRadius: 10, background: 'var(--aqua-50)', color: 'var(--ink-deep)' }}>
           Waiting for a free slot. This starts by itself when another ticket's environment is torn down, or raise the live cap in the project's Variables.
@@ -581,11 +587,13 @@ export function TicketScreen({ projectId, ticketId, tab, thread = null }: { proj
                   viewingLatest={runId === (detail.runs.at(-1)?.id ?? null)}
                   onChange={(text, dictated) => window.eregion.continueTicketConversation(ticketId, text, dictated)}
                 />
+              ) : walking ? (
+                <Walkthrough subject={{ ticketId }} crew={crew} />
               ) : onStage ? null : (
                 session()
               )}
               {viewingCurrent && stage?.kind === 'pr' && <PrPanel ticket={ticket} prs={prs} descriptions={outputs?.prDescriptions ?? {}} nextStage={nextStage} sendBackTo={sendBackTarget(stages, stage.id) ?? null} />}
-              {viewingCurrent && stage?.kind === 'ci' && <CiPanel ticket={ticket} prs={prs} stage={stage} sendBackTo={sendBackTarget(stages, stage.id) ?? null} />}
+              {viewingCurrent && stage?.kind === 'ci' && ticket.waitingFor !== 'walkthrough' && <CiPanel ticket={ticket} prs={prs} stage={stage} sendBackTo={sendBackTarget(stages, stage.id) ?? null} />}
               {viewingCurrent && ticket.waitingFor === 'manual-review' && stage && <ReviewDecision ticket={ticket} outputs={outputs} stage={stage} sendBackTo={sendBackTarget(stages, stage.id) ?? null} nextStage={nextStage} />}
               {viewingCurrent && stage && isGenericStage(stage) && ticket.waitingFor === 'approval' && (
                 <button type="button" className="er-btn er-btn-primary" onClick={() => void window.eregion.approveStage(ticketId).then(() => navigate({ name: 'ticket', projectId, ticketId, tab: 'conversation' }))}>
@@ -597,6 +605,7 @@ export function TicketScreen({ projectId, ticketId, tab, thread = null }: { proj
           {tab === 'proof' && <ProofTab ticketId={ticketId} outputs={outputs} hasProveStage={hasProveStage(detail.stages)} />}
           {tab === 'outputs' && <OutputsTab ticketId={ticketId} outputs={outputs} />}
           {tab === 'diff' && <DiffTab ticketId={ticketId} thread={thread} />}
+          {tab === 'git' && <GitTab ticketId={ticketId} />}
           {tab === 'log' && <LogTab detail={detail} crew={crew} />}
         </>
       )}

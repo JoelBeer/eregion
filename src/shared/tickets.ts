@@ -30,7 +30,7 @@ export interface LinearData {
 export type TicketStatus = 'idle' | 'running' | 'needs_you' | 'stopped' | 'done'
 export type StopReason = 'blocked' | 'stuck' | 'setup_failed' | 'loop_limit' | 'ci_needs_you'
 /** What a ticket that needs you is waiting for, when it isn't stopped. */
-export type WaitingFor = 'answers' | 'approval' | 'manual-review' | 'ready-for-review' | 'slot'
+export type WaitingFor = 'answers' | 'approval' | 'manual-review' | 'ready-for-review' | 'slot' | 'walkthrough'
 
 export type StageLoops = Record<string, { failures: number; extra: number }>
 

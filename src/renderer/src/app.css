@@ -1,3 +1,19 @@
+/* The terminal panel's font, bundled (see fonts/README.md). */
+@font-face {
+  font-family: 'MesloLGS NF';
+  src: url('./fonts/MesloLGS-NF-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: block;
+}
+@font-face {
+  font-family: 'MesloLGS NF';
+  src: url('./fonts/MesloLGS-NF-Bold.ttf') format('truetype');
+  font-weight: 700;
+  font-style: normal;
+  font-display: block;
+}
+
 :root {
   --font-sans: 'IBM Plex Sans', system-ui, sans-serif;
   --font-display: 'Space Grotesk', system-ui, sans-serif;
@@ -442,7 +458,8 @@ h3 {
   position: fixed;
   left: 0;
   right: 0;
-  bottom: 0;
+  /* Focus mode fills the space above the terminal panel, when it's open. */
+  bottom: var(--terminal-height, 0px);
   z-index: 49;
   background: var(--surface-50, #f1f7fa);
 }
@@ -450,7 +467,7 @@ h3 {
   position: fixed;
   left: 12px;
   right: 12px;
-  bottom: 12px;
+  bottom: calc(12px + var(--terminal-height, 0px));
   z-index: 50;
 }
 /* The messages: the only part of the box that scrolls with them. */
@@ -820,6 +837,10 @@ h3 {
   height: 40px;
   border-color: var(--border-300);
   color: var(--chat-accent);
+}
+/* Talk mode's button sits beside the mic; a ring says it's on. */
+.er-chat .er-talk-btn[aria-pressed='true'] {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--chat-accent) 35%, transparent);
 }
 .er-chat .er-mic[aria-pressed='true'] {
   background: var(--chat-accent);
@@ -1391,4 +1412,62 @@ button.er-turn-dot:focus-visible {
   background: var(--surface-0, #fff);
   box-shadow: 0 12px 32px rgba(10, 30, 50, 0.18);
   font-size: 14px;
+}
+
+/* The commit graph gives up its author, sha and date columns, in that order, before the subject. */
+.er-graph {
+  container-type: inline-size;
+}
+@container (max-width: 640px) {
+  .er-graph .er-graph-author {
+    display: none;
+  }
+}
+@container (max-width: 480px) {
+  .er-graph .er-graph-sha {
+    display: none;
+  }
+}
+@container (max-width: 380px) {
+  .er-graph .er-graph-when {
+    display: none;
+  }
+}
+
+/* The Git screen: the graph and the details side by side; on a narrow window the details go under the graph. */
+.er-git-grid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 380px);
+  grid-template-rows: minmax(0, 1fr);
+}
+@media (max-width: 900px) {
+  .er-git-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 40%);
+  }
+}
+
+/* A step that can't say how far along it is (the Qwen voice's install): a bar that sweeps. */
+.er-progress-busy {
+  width: 30%;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--primary-600);
+  animation: er-sweep 1.4s ease-in-out infinite;
+}
+@keyframes er-sweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(340%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .er-progress-busy {
+    animation: none;
+    width: 100%;
+    opacity: 0.4;
+  }
 }

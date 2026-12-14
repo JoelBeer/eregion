@@ -3,6 +3,8 @@ import { userInfo } from 'node:os'
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, safeStorage, screen, shell } from 'electron'
 import { API_METHODS, type EregionApi, type EregionEvent } from '@shared/api'
 import { createBackend, type Backend, type Host } from './api'
+import { getSetting } from './db'
+import type { TerminalPlace } from '@shared/terminal'
 import { openDatabase, type Db } from './db'
 import { openUrl } from './openUrl'
 import { useLoginEnvironment } from './runner/environment'
@@ -104,6 +106,15 @@ const host: Host = {
     if (Notification.isSupported() && !mainWindow?.isFocused()) new Notification({ title, body }).show()
   },
   userName: userInfo().username,
+  sendTerminal(message) {
+    mainWindow?.webContents.send('terminal', message)
+  },
+  sendVoiceAudio(audio) {
+    mainWindow?.webContents.send('voice-audio', audio)
+  },
+  get locale() {
+    return app.getLocale()
+  },
   // Linear tokens are encrypted with the OS keychain where there is one (on Linux without a keyring, Electron falls back to a fixed key).
   secrets: {
     encrypt: (text) => (safeStorage.isEncryptionAvailable() ? `enc:${safeStorage.encryptString(text).toString('base64')}` : text),
@@ -118,6 +129,31 @@ function registerIpc(api: EregionApi): void {
     const handler = api[method as keyof EregionApi] as (...params: unknown[]) => Promise<unknown>
     return handler(...args)
   })
+  // The terminal panel. Keys, sizes and acknowledgements are fire-and-forget, so they arrive in order; the manager
+  // checks each one (a known tab, a string, at most 1 MB) and drops the rest.
+  ipcMain.handle('terminal', async (_event, method: string, args: unknown[]) => {
+    const terminals = backend?.terminals
+    if (!terminals) throw new Error('Eregion is still starting')
+    switch (method) {
+      case 'open':
+        return terminals.open(args[0] as TerminalPlace, args[1] as { cols: number; rows: number })
+      case 'list':
+        return terminals.list()
+      case 'places':
+        return terminals.places(args[0] as TerminalPlace)
+      case 'close':
+        return terminals.close(String(args[0]), args[1] === true)
+      case 'restart':
+        return terminals.restart(String(args[0]), args[1] as { cols: number; rows: number })
+      case 'rename':
+        return terminals.rename(String(args[0]), String(args[1]))
+      default:
+        throw new Error(`Unknown terminal method: ${method}`)
+    }
+  })
+  ipcMain.on('terminal-input', (_event, id: unknown, data: unknown) => backend?.terminals.write(id, data))
+  ipcMain.on('terminal-resize', (_event, id: unknown, cols: unknown, rows: unknown) => backend?.terminals.resize(id, cols, rows))
+  ipcMain.on('terminal-ack', (_event, id: unknown, bytes: unknown) => backend?.terminals.ack(id, bytes))
   // The title bar's buttons.
   ipcMain.handle('window', (_event, action: 'minimize' | 'toggle-maximize' | 'close' | 'is-maximized') => {
     if (!mainWindow) return false
@@ -148,7 +184,10 @@ app.whenReady().then(async () => {
   const icon = iconPath()
   if (onMac && icon) app.dock?.setIcon(icon)
   db = openDatabase(databasePath())
-  backend = createBackend(db, host, { timers: true })
+  // In development, EREGION_FAKE_SCRIPT swaps every agent for the scripted stand-in, with worktrees in the data
+  // folder, as the web preview does, so the app can be tried end to end without real agents. A packaged app ignores it.
+  const fake = !app.isPackaged && process.env.EREGION_FAKE_SCRIPT ? ['node', join(app.getAppPath(), 'src', 'main', 'testing', 'fake-claude.mjs')] : undefined
+  backend = createBackend(db, host, { timers: true, ...(fake ? { agentCommand: () => fake, workspaceRoot: join(app.getPath('userData'), 'workspaces') } : {}) })
   registerIpc(backend.api)
   createWindow()
 
@@ -168,6 +207,22 @@ app.on('window-all-closed', () => {
 let quitting = false
 app.on('before-quit', (event) => {
   if (quitting || !backend) return
+  // Programs still running in a terminal: ask before stopping them, unless that's switched off.
+  const running = backend.terminals.runningPrograms()
+  if (running.length > 0 && getSetting(db, 'terminal.askBeforeQuit', true)) {
+    const list = running.map((item) => `${item.program} in ${item.label}`).join(', ')
+    const answer = dialog.showMessageBoxSync(mainWindow ?? (undefined as unknown as BrowserWindow), {
+      type: 'question',
+      buttons: ['Quit', 'Cancel'],
+      defaultId: 1,
+      cancelId: 1,
+      message: `${running.length === 1 ? '1 terminal has a program' : `${running.length} terminals have programs`} running: ${list}. Quit anyway?`
+    })
+    if (answer !== 0) {
+      event.preventDefault()
+      return
+    }
+  }
   // Stop the services Eregion started (dev servers and the like) before the app goes.
   event.preventDefault()
   quitting = true

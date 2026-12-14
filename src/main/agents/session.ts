@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events'
 import type { AgentEvent, Usage } from '@shared/agent'
 import { fillArgs, type AgentConnector } from '@shared/connectors'
 import type { Runner } from '../runner'
-import { parseClaudeLine, parseCodexLine, parseCursorLine, parseTextLine } from './parse'
+import { parseClaudeLine, parseCodexLine, parseCursorLine, parseTextLine, type TextDelta } from './parse'
 
 const PID_MARKER = '__EREGION_PID__'
 
@@ -49,8 +49,14 @@ export interface AgentStartOptions {
   systemPrompt?: string
   /** Carries on an earlier session, such as a Forge chat after a restart. */
   resume?: string
+  /** With `resume`, carries on in a copy of that session, leaving the original as it was (Claude Code's --fork-session): a walkthrough's next stops are written beside the guide's conversation. */
+  forkSession?: boolean
   /** Shows the first prompt in the conversation as your message, or this text in its place. */
   recordPrompt?: boolean | string
+  /** The first prompt was spoken, not typed: its reply is read aloud when that's set to follow how you spoke. */
+  promptDictated?: boolean
+  /** Sent to the agent after the first prompt but not shown with it: talk mode's note asking for a spoken answer. */
+  promptNote?: string
   /** Keep the session open after a turn, waiting for the next message (Plan, the Forge). */
   conversational?: boolean
   /** Replaces the CLI command, for tests. */
@@ -69,7 +75,7 @@ export interface SessionOutcome {
 }
 
 export function claudeArgs(options: AgentStartOptions): string[] {
-  const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--model', options.model, '--permission-prompts', 'none']
+  const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--model', options.model, '--permission-prompts', 'none']
   if (options.profile === 'chat') {
     args.push('--permission-mode', 'plan')
     if (options.allowedTools?.length) args.push('--allowedTools', ...options.allowedTools)
@@ -82,6 +88,7 @@ export function claudeArgs(options: AgentStartOptions): string[] {
   if (options.settings) args.push('--settings', options.settings)
   if (options.systemPrompt) args.push('--append-system-prompt', options.systemPrompt)
   if (options.resume) args.push('--resume', options.resume)
+  if (options.resume && options.forkSession) args.push('--fork-session')
   return args
 }
 
@@ -122,6 +129,11 @@ const PARSERS = {
   'codex-jsonl': parseCodexLine,
   text: parseTextLine
 } as const
+
+/** What the agent is sent for a message of yours: the message, then any note that goes with it. */
+function withNote(text: string, note: string | undefined): string {
+  return note ? `${text}\n\n${note}` : text
+}
 
 function userLine(text: string): string {
   return `${JSON.stringify({ type: 'user', message: { role: 'user', content: text } })}\n`
@@ -164,14 +176,15 @@ export class AgentSession extends EventEmitter {
   }
 
   start(): this {
+    const prompt = withNote(this.options.prompt, this.options.promptNote)
     if (this.streaming) {
       // A stand-in for the CLI (tests, the web preview) still hears which conversation it carries on.
       const resume = this.options.resume ? ['--resume', this.options.resume] : []
       this.spawn(this.options.command ? [...this.options.command, ...resume] : ['claude', ...claudeArgs(this.options)])
-      this.child?.stdin?.write(userLine(this.options.prompt))
+      this.child?.stdin?.write(userLine(prompt))
     } else {
       // Only Claude Code has a system prompt flag, so for the others the Forge's instructions lead the first message.
-      const message = this.options.systemPrompt ? `${this.options.systemPrompt}\n\n${this.options.prompt}` : this.options.prompt
+      const message = this.options.systemPrompt ? `${this.options.systemPrompt}\n\n${prompt}` : prompt
       this.turn(message, this.options.resume ?? null)
     }
     if (this.options.recordPrompt) this.recordPromptSoon()
@@ -241,8 +254,11 @@ export class AgentSession extends EventEmitter {
       this.innerPid = Number(line.slice(PID_MARKER.length))
       return
     }
-    const parsed = PARSERS[this.options.connector.output](line)
-    for (const event of parsed) this.handleEvent(event)
+    const parsed: (AgentEvent | TextDelta)[] = PARSERS[this.options.connector.output](line)
+    for (const event of parsed) {
+      if (event.kind === 'delta') this.emit('delta', event)
+      else this.handleEvent(event)
+    }
   }
 
   private handleEvent(event: AgentEvent): void {
@@ -272,7 +288,7 @@ export class AgentSession extends EventEmitter {
   /** Shows the first prompt as your message, once whoever started the session is listening. */
   private recordPromptSoon(): void {
     const shown = this.options.recordPrompt
-    queueMicrotask(() => this.record({ kind: 'user', text: typeof shown === 'string' ? shown : this.options.prompt, dictated: false, delivery: 'now' }))
+    queueMicrotask(() => this.record({ kind: 'user', text: typeof shown === 'string' ? shown : this.options.prompt, dictated: Boolean(this.options.promptDictated), delivery: 'now' }))
   }
 
   private setState(state: SessionState): void {
@@ -301,29 +317,31 @@ export class AgentSession extends EventEmitter {
 
   /**
    * Gives the agent a message from you. "now" reaches Claude Code at its next turn boundary;
-   * "queue" waits until the current turn ends. Returns how it was handled.
+   * "queue" waits until the current turn ends. Returns how it was handled. A `note` goes to the agent with the
+   * message without being shown as part of it.
    */
-  send(text: string, delivery: 'now' | 'queue', dictated = false): 'delivered' | 'queued' {
+  send(text: string, delivery: 'now' | 'queue', dictated = false, note?: string): 'delivered' | 'queued' {
     if (this.state === 'done' || this.state === 'failed' || this.state === 'stopped') {
       throw new Error('This run has ended')
     }
     if (!this.options.connector.capabilities.followUps && !this.streaming) throw new Error(`${this.options.connector.name} can't carry on a conversation`)
     this.record({ kind: 'user', text, dictated, delivery })
+    const message = withNote(text, note)
     if (this.state === 'waiting') {
       this.setState('running')
       if (this.streaming) {
-        this.child?.stdin?.write(userLine(text))
+        this.child?.stdin?.write(userLine(message))
       } else {
-        this.queue.push(text)
+        this.queue.push(message)
         this.followUp()
       }
       return 'delivered'
     }
     if (delivery === 'now' && this.takesMessagesMidRun) {
-      this.child?.stdin?.write(userLine(text))
+      this.child?.stdin?.write(userLine(message))
       return 'delivered'
     }
-    this.queue.push(text)
+    this.queue.push(message)
     return 'queued'
   }
 

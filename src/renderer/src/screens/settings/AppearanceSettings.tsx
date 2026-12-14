@@ -1,4 +1,4 @@
-import type { ReactElement } from 'react'
+import { useEffect, useState, type ReactElement } from 'react'
 import { Markdown } from '../../components/Markdown'
 import { Switch } from '../../components/ui'
 import { useSkim } from '../../skim'
@@ -17,7 +17,44 @@ export function AppearanceSettings(): ReactElement {
     <>
       <ThemeSection choice={choice} setChoice={setChoice} />
       <ReadingSection />
+      <TerminalSection />
     </>
+  )
+}
+
+/** The terminal panel (Ctrl+`): its font size, and whether quitting asks while programs run in it. */
+function TerminalSection(): ReactElement {
+  const [size, setSize] = useState(13)
+  const [ask, setAsk] = useState(true)
+  useEffect(() => {
+    void window.eregion.getSetting('terminal.fontSize', 13).then((value) => typeof value === 'number' && setSize(value))
+    void window.eregion.getSetting('terminal.askBeforeQuit', true).then((value) => typeof value === 'boolean' && setAsk(value))
+  }, [])
+  const changeSize = (value: number): void => {
+    const next = Math.min(24, Math.max(9, Math.round(value)))
+    setSize(next)
+    void window.eregion.setSetting('terminal.fontSize', next).then(() => window.dispatchEvent(new CustomEvent('eregion-terminal-font', { detail: next })))
+  }
+  return (
+    <section className="panel" aria-label="Terminal" style={{ gap: 12 }}>
+      <h2 style={{ fontSize: 17 }}>Terminal</h2>
+      <span className="muted" style={{ fontSize: 13 }}>
+        Ctrl+` opens a terminal along the bottom of the window, in the folder of the ticket, review or repo you're on, running your own shell. Its colours follow the theme. It uses MesloLGS NF, included with Eregion, so powerlevel10k's icons show without installing a font.
+      </span>
+      <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 14 }}>
+        Font size
+        <input className="input" type="number" min={9} max={24} value={size} style={{ width: 80 }} onChange={(event) => changeSize(Number(event.target.value) || 13)} />
+        <span className="muted">px</span>
+      </label>
+      <Switch
+        label="Ask before quitting when programs are running in a terminal"
+        checked={ask}
+        onChange={(value) => {
+          setAsk(value)
+          void window.eregion.setSetting('terminal.askBeforeQuit', value)
+        }}
+      />
+    </section>
   )
 }
 

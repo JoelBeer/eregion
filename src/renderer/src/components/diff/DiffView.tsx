@@ -36,8 +36,14 @@ interface Props {
   asideLabel?: string
   /** Opens a file from outside (the conversation's links to outdated threads). */
   openFile?: { repo: string; path: string; at: number } | null
+  /** Lines a walkthrough is talking about: their file opens and they're highlighted. */
+  highlight?: { repo: string; path: string; start: number; end: number } | null
+  /** Shows the side panel from the start (a walkthrough's captions). */
+  asideOpen?: boolean
   /** A review thread to land on (from a Home row): its file opens at its line, with the conversation shown. */
   openThread?: string | null
+  /** Off where no worktree holds the files (a commit or tag compare on the Git screen): no go to file, symbols or All files. */
+  navigation?: boolean
 }
 
 const NOTE_LABEL = { 'start-here': 'Start here', 'second-look': 'Worth a second look', skim: 'Safe to skim' } as const
@@ -117,6 +123,8 @@ function statusText(status: NavStatus): string {
 /** Whether a key press is someone typing, which the diff's shortcuts leave alone. Monaco's own input is fine. */
 function typing(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false
+  // The terminal panel takes every key itself.
+  if (target.closest('.er-terminal')) return true
   // Monaco's own hidden input is fine; a comment box drawn inside the editor isn't.
   if (target.classList.contains('inputarea') || target.classList.contains('ime-text-area')) return false
   return target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)
@@ -130,7 +138,7 @@ function typing(target: EventTarget | null): boolean {
  * definition (an unchanged file opens read-only), Cmd-[ and Cmd-] back and forward, Cmd-P go to file, Cmd-T search
  * symbols, and Monaco's own Shift-F12 (usages) and Alt-F12 (peek).
  */
-export function DiffView({ subject, repos, threads, aside, asideLabel = 'Conversation', openFile, openThread }: Props): ReactElement {
+export function DiffView({ subject, repos, threads, aside, asideLabel = 'Conversation', openFile, openThread, navigation = true, highlight, asideOpen = false }: Props): ReactElement {
   const entries = useMemo<Entry[]>(
     () => repos.flatMap((repo) => groupsOrder(diffGroups(repo.files)).map((file) => ({ key: fileKey(repo.repo, file.path), repo: repo.repo, file }))),
     [repos]
@@ -158,7 +166,7 @@ export function DiffView({ subject, repos, threads, aside, asideLabel = 'Convers
   const [, setHistoryVersion] = useState(0)
   const repoNames = useMemo(() => repos.map((repo) => repo.repo), [repos])
   // Layout: the conversation starts hidden, the panes can be dragged wider, and focus fills the window.
-  const [showAside, setShowAside] = useState(false)
+  const [showAside, setShowAside] = useState(asideOpen)
   const [focus, setFocus] = useState(false)
   const [focusTop, setFocusTop] = useState(0)
   const tree = useResizable('diff.treeWidth', 300, 180, 640, 1)
@@ -276,11 +284,12 @@ export function DiffView({ subject, repos, threads, aside, asideLabel = 'Convers
 
   // The language servers' state, kept current by their events.
   const loadStatus = useCallback(() => {
+    if (!navigation) return
     Promise.all(repoNames.map(async (repo) => [repo, await window.eregion.navStatus(subject, repo)] as const)).then(
       (result) => setNavStatus(new Map(result)),
       () => undefined
     )
-  }, [subject, repoNames])
+  }, [subject, repoNames, navigation])
   useEffect(() => {
     loadStatus()
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -377,7 +386,9 @@ export function DiffView({ subject, repos, threads, aside, asideLabel = 'Convers
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       if (!(MAC ? event.metaKey : event.ctrlKey) || event.altKey || event.shiftKey) return
-      const actions: Record<string, () => void> = { '[': () => step(-1), ']': () => step(1), p: () => setQuickOpen('files'), t: () => setQuickOpen('symbols') }
+      // Ctrl+P, T and [ are the shell's in the terminal panel (previous command, swap letters, Escape).
+      if (event.target instanceof HTMLElement && event.target.closest('.er-terminal')) return
+      const actions: Record<string, () => void> = navigation ? { '[': () => step(-1), ']': () => step(1), p: () => setQuickOpen('files'), t: () => setQuickOpen('symbols') } : { '[': () => step(-1), ']': () => step(1) }
       const action = actions[event.key.toLowerCase()]
       if (!action) return
       event.preventDefault()
@@ -386,14 +397,14 @@ export function DiffView({ subject, repos, threads, aside, asideLabel = 'Convers
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [step])
+  }, [step, navigation])
 
   // Shift twice, on its own, opens Search everywhere (as in PhpStorm), from the diff or the editor but not from a
   // box you're typing in.
   useEffect(() => {
     const spot = doubleShift()
     const onKey = (event: KeyboardEvent): void => {
-      if (typing(event.target)) return
+      if (typing(event.target) || !navigation) return
       if (spot({ type: event.type as 'keydown' | 'keyup', key: event.key, repeat: event.repeat }, event.timeStamp)) setQuickOpen('everywhere')
     }
     window.addEventListener('keydown', onKey, true)
@@ -402,7 +413,7 @@ export function DiffView({ subject, repos, threads, aside, asideLabel = 'Convers
       window.removeEventListener('keydown', onKey, true)
       window.removeEventListener('keyup', onKey, true)
     }
-  }, [])
+  }, [navigation])
 
   // An unchanged file's text, when browsing.
   const browsingKey = browsing ? fileKey(browsing.repo, browsing.path) : null
@@ -468,7 +479,14 @@ export function DiffView({ subject, repos, threads, aside, asideLabel = 'Convers
   useEffect(() => {
     if (openFile) select(fileKey(openFile.repo, openFile.path))
   }, [openFile, select])
+  useEffect(() => {
+    if (highlight) {
+      setBrowsing(null)
+      select(fileKey(highlight.repo, highlight.path))
+    }
+  }, [highlight?.repo, highlight?.path, highlight?.start, select])
   const repoDiff = current ? repos.find((repo) => repo.repo === current.repo) : undefined
+  const band = highlight && current && current.repo === highlight.repo && current.file.path === highlight.path ? { start: highlight.start, end: highlight.end } : null
   const conversation = current ? (threads?.byRepo.get(current.repo)?.conversation ?? null) : null
   // Line numbers only match GitHub's when the diff is of the PR's latest commit.
   const sameHead = Boolean(conversation && repoDiff?.head && repoDiff.head === conversation.headSha)
@@ -560,6 +578,7 @@ export function DiffView({ subject, repos, threads, aside, asideLabel = 'Convers
             uri={loaded.modified === null ? base(current.key) : modelUri(subject, current.repo, current.file.path)}
             layer={layer}
             reveal={reveal}
+            highlight={band}
             onCursor={onCursor}
           />
         ) : (
@@ -575,6 +594,7 @@ export function DiffView({ subject, repos, threads, aside, asideLabel = 'Convers
             controls={controls}
             layer={layer}
             reveal={reveal}
+            highlight={band}
             onCursor={onCursor}
           />
         )}
@@ -587,7 +607,7 @@ export function DiffView({ subject, repos, threads, aside, asideLabel = 'Convers
       aria-label={focus ? 'Diff, in focus' : undefined}
       style={
         focus
-          ? { position: 'fixed', top: focusTop, left: 0, right: 0, bottom: 0, zIndex: 50, display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 12px 12px', background: 'var(--surface-50, #F1F7FA)' }
+          ? { position: 'fixed', top: focusTop, left: 0, right: 0, bottom: 'var(--terminal-height, 0px)', zIndex: 50, display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 12px 12px', background: 'var(--surface-50, #F1F7FA)' }
           : { display: 'flex', flexDirection: 'column', gap: 8 }
       }
     >
@@ -603,12 +623,16 @@ export function DiffView({ subject, repos, threads, aside, asideLabel = 'Convers
             →
           </button>
         </div>
-        <button type="button" className="er-btn er-btn-sm er-btn-ghost" onClick={() => setQuickOpen('files')} title={`${MOD}P. Shift twice searches files and symbols together`}>
-          Go to file
-        </button>
-        <button type="button" className="er-btn er-btn-sm er-btn-ghost" onClick={() => setQuickOpen('symbols')} title={`${MOD}T`}>
-          Search symbols
-        </button>
+        {navigation && (
+          <>
+            <button type="button" className="er-btn er-btn-sm er-btn-ghost" onClick={() => setQuickOpen('files')} title={`${MOD}P. Shift twice searches files and symbols together`}>
+              Go to file
+            </button>
+            <button type="button" className="er-btn er-btn-sm er-btn-ghost" onClick={() => setQuickOpen('symbols')} title={`${MOD}T`}>
+              Search symbols
+            </button>
+          </>
+        )}
         <div style={{ flex: 1 }} />
         <div role="group" aria-label="Layout" style={{ display: 'flex', gap: 4 }}>
           <button type="button" className={`er-btn er-btn-sm${sideBySide ? '' : ' er-btn-primary'}`} aria-pressed={!sideBySide} onClick={() => sideBySide && toggleSideBySide()}>
@@ -663,10 +687,10 @@ export function DiffView({ subject, repos, threads, aside, asideLabel = 'Convers
           {notice && <span style={{ color: 'var(--amber-800)' }}>{notice}</span>}
         </div>
       )}
-      <div style={{ display: 'flex', ...(focus ? { flex: 1, minHeight: 0 } : { height: 'calc(100vh - 150px)', minHeight: 480 }), border: '1px solid var(--border-200)', borderRadius: 10, overflow: 'hidden', background: 'var(--surface-0, #FFFFFF)' }}>
+      <div style={{ display: 'flex', ...(focus ? { flex: 1, minHeight: 0 } : { height: 'calc(100vh - 150px - var(--terminal-height, 0px))', minHeight: 480 }), border: '1px solid var(--border-200)', borderRadius: 10, overflow: 'hidden', background: 'var(--surface-0, #FFFFFF)' }}>
         <div ref={treePane} style={{ flex: `0 1 ${tree.width}px`, minWidth: 180, overflowY: 'auto' }}>
           <div role="tablist" aria-label="Files" style={{ display: 'flex', gap: 4, padding: '6px 8px 0', position: 'sticky', top: 0, background: 'var(--surface-0, #FFFFFF)', zIndex: 1 }}>
-            {(['changed', 'all'] as const).map((tab) => (
+            {(navigation ? (['changed', 'all'] as const) : (['changed'] as const)).map((tab) => (
               <button
                 key={tab}
                 type="button"

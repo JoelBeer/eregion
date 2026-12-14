@@ -56,6 +56,33 @@ function useReveal(editor: monaco.editor.ICodeEditor | null, reveal: Reveal | nu
   }, [editor, reveal, fileKey])
 }
 
+/** Lines a walkthrough is talking about: a band, scrolled into the middle, without taking the cursor. */
+export interface Highlight {
+  start: number
+  end: number
+}
+
+function useHighlight(editor: monaco.editor.ICodeEditor | null, highlight: Highlight | null | undefined, fileKey: string): void {
+  const band = useRef<monaco.editor.IEditorDecorationsCollection | null>(null)
+  useEffect(() => {
+    if (!editor) return
+    band.current ??= editor.createDecorationsCollection()
+    if (!highlight) {
+      band.current.clear()
+      return
+    }
+    // After the model and the diff have settled.
+    const timer = setTimeout(() => {
+      const last = editor.getModel()?.getLineCount() ?? highlight.end
+      const start = Math.min(Math.max(1, highlight.start), last)
+      const end = Math.min(Math.max(start, highlight.end), last)
+      band.current?.set([{ range: new monaco.Range(start, 1, end, 1), options: { isWholeLine: true, className: 'er-walk-highlight', linesDecorationsClassName: 'er-walk-highlight-gutter' } }])
+      editor.revealLinesInCenterIfOutsideViewport(start, end)
+    }, 80)
+    return () => clearTimeout(timer)
+  }, [editor, highlight?.start, highlight?.end, fileKey])
+}
+
 function useCursor(editor: monaco.editor.ICodeEditor | null, onCursor: ((line: number) => void) | undefined): void {
   const report = useRef(onCursor)
   report.current = onCursor
@@ -82,6 +109,7 @@ interface Props {
   /** Comment threads and commenting, on the new side. */
   layer?: ReviewLayer
   reveal?: Reveal | null
+  highlight?: Highlight | null
   onCursor?(line: number): void
 }
 
@@ -89,7 +117,7 @@ interface Props {
  * One read-only Monaco diff editor, kept for the life of the component: a new file swaps its models instead of
  * building a new editor. Unchanged code is folded into bars you can open.
  */
-export function MonacoDiff({ fileKey, original, modified, language, modifiedUri, originalUri, sideBySide, hideWhitespace, controls, layer, reveal, onCursor }: Props): ReactElement {
+export function MonacoDiff({ fileKey, original, modified, language, modifiedUri, originalUri, sideBySide, hideWhitespace, controls, layer, reveal, highlight, onCursor }: Props): ReactElement {
   const container = useRef<HTMLDivElement>(null)
   const editor = useRef<monaco.editor.IStandaloneDiffEditor | null>(null)
   const [modifiedEditor, setModifiedEditor] = useState<monaco.editor.ICodeEditor | null>(null)
@@ -135,6 +163,7 @@ export function MonacoDiff({ fileKey, original, modified, language, modifiedUri,
   }, [fileKey, original, modified, language, modifiedUri, originalUri])
 
   useReveal(modifiedEditor, reveal, fileKey)
+  useHighlight(modifiedEditor, highlight, fileKey)
   useCursor(modifiedEditor, onCursor)
   const portals = useReviewLayer(modifiedEditor, layer)
   return (
@@ -149,7 +178,7 @@ export function MonacoDiff({ fileKey, original, modified, language, modifiedUri,
  * One file in a single editor: an added or deleted file, shown whole and tinted green or red (a diff against an
  * empty file shows a stray removed line at the top), or an unchanged file opened by following the code.
  */
-export function MonacoWhole({ fileKey, text, language, kind, uri, layer, reveal, onCursor }: { fileKey: string; text: string; language: string; kind: 'added' | 'deleted' | 'plain'; uri?: string; layer?: ReviewLayer; reveal?: Reveal | null; onCursor?(line: number): void }): ReactElement {
+export function MonacoWhole({ fileKey, text, language, kind, uri, layer, reveal, highlight, onCursor }: { fileKey: string; text: string; language: string; kind: 'added' | 'deleted' | 'plain'; uri?: string; layer?: ReviewLayer; reveal?: Reveal | null; highlight?: Highlight | null; onCursor?(line: number): void }): ReactElement {
   const container = useRef<HTMLDivElement>(null)
   const editor = useRef<monaco.editor.IStandaloneCodeEditor | null>(null)
   const [shown, setShown] = useState<monaco.editor.ICodeEditor | null>(null)
@@ -191,6 +220,7 @@ export function MonacoWhole({ fileKey, text, language, kind, uri, layer, reveal,
   }, [fileKey, text, language, kind, uri])
 
   useReveal(shown, reveal, fileKey)
+  useHighlight(shown, highlight, fileKey)
   useCursor(shown, onCursor)
   const portals = useReviewLayer(shown, layer)
   return (

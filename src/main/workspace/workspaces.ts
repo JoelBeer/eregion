@@ -36,6 +36,8 @@ export class Workspaces {
   private readonly environments = new Map<string, Environment>()
   private readonly homes = new Map<string, Promise<string>>()
   private readonly repoLocks = new Map<string, Promise<unknown>>()
+  /** Called before a worktree is removed, to stop the terminals open in it (plan 7). */
+  beforeRemove: ((path: string) => Promise<void>) | null = null
 
   constructor(
     private readonly projects: ProjectStore,
@@ -208,6 +210,7 @@ export class Workspaces {
   async removeReviewWorktree(project: Project, repo: Repo, slug: string): Promise<void> {
     const runner = this.runnerFor(repo.runtime, project)
     const path = await this.reviewWorktreePath(project, repo, slug)
+    await this.beforeRemove?.(path).catch(() => undefined)
     await this.withRepoLock(repo, async () => {
       await removeWorktree(runner, repo.path, path)
       await runner.exec(['git', 'update-ref', '-d', `refs/eregion/reviews/${slug}`], { cwd: repo.path, timeoutMs: 60_000 })
@@ -420,6 +423,7 @@ export class Workspaces {
       state.teardown.push(removal)
       this.update(environment)
       try {
+        await this.beforeRemove?.(state.path).catch(() => undefined)
         await this.withRepoLock(repo, async () => {
           await removeWorktree(runner, repo.path, state.path)
           if (options.deleteBranch && (await branchExists(runner, repo.path, ticket.branch))) {

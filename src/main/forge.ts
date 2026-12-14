@@ -203,6 +203,7 @@ export class Forge {
       systemPrompt,
       resume,
       recordPrompt: true,
+      promptDictated: dictated,
       mcpConfig: tooling?.mcpConfig,
       allowedTools: tooling?.allowedTools,
       deniedTools: tooling?.deniedTools,

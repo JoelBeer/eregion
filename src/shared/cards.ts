@@ -89,6 +89,10 @@ export function ticketCard(inputs: CardInputs): TicketCard {
         pill = { status: 'needsYou', label: 'Needs you' }
         bubble = stage?.kind === 'plan' ? 'The plan is ready for your approval.' : `${stage?.name ?? 'This stage'} is ready for your approval.`
         break
+      case 'walkthrough':
+        pill = { status: 'needsYou', label: 'Your turn' }
+        bubble = stage?.kind === 'ci' ? 'A CI fix is ready for your walkthrough before it is pushed.' : 'Ready for your walkthrough.'
+        break
       case 'manual-review':
         pill = { status: 'needsYou', label: 'Your turn' }
         bubble = `${stage?.name ?? 'The stage'} passed. Your turn to click around.`

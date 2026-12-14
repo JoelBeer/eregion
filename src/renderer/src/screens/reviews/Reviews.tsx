@@ -129,6 +129,11 @@ export function Reviews({ projectId }: { projectId: number }): ReactElement {
 
   const repos = project.data?.repos ?? []
   const chosenRepo = repoId ?? repos[0]?.id ?? null
+  // Origin's branches of the chosen repo, offered as you type (any name still works).
+  const remoteBranches = useQuery(
+    () => (chosenRepo === null ? Promise.resolve([]) : window.eregion.getGitRefs(chosenRepo).then((refs) => refs.remotes.filter((item) => item.name.startsWith('origin/')).map((item) => item.name.slice('origin/'.length)))),
+    [chosenRepo]
+  )
   const startLink = useAction(async () => {
     const review = await window.eregion.startReview(projectId, { url: link })
     navigate({ name: 'review', projectId, reviewId: review.id })
@@ -209,7 +214,12 @@ export function Reviews({ projectId }: { projectId: number }): ReactElement {
             ) : (
               <span className="mono">{repos[0].name}</span>
             )}
-            <input id="review-branch" className="input" style={{ flex: '1 1 240px' }} placeholder="feature/invoices" value={branch} onChange={(event) => setBranch(event.target.value)} />
+            <input id="review-branch" className="input" list="review-branches" style={{ flex: '1 1 240px' }} placeholder="feature/invoices" value={branch} onChange={(event) => setBranch(event.target.value)} />
+            <datalist id="review-branches">
+              {(remoteBranches.data ?? []).map((name) => (
+                <option key={name} value={name} />
+              ))}
+            </datalist>
             <button type="submit" className="er-btn" disabled={!branch.trim() || startBranch.pending}>
               {startBranch.pending ? 'Fetching…' : 'Start review'}
             </button>

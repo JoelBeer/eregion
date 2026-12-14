@@ -31,10 +31,10 @@ Eregion never installs, updates or signs in to these tools. Settings › Agents 
 
 Everything runs inside your WSL distribution (Ubuntu here), where your repos and tools live; the window appears on Windows.
 
-1. **In Ubuntu**, install the libraries Electron needs (once):
+1. **In Ubuntu**, install the libraries Electron needs, and the compiler the terminal panel's node-pty needs on Linux, which has no prebuilt binary (once):
 
    ```bash
-   sudo apt install -y libnss3 libnspr4
+   sudo apt install -y libnss3 libnspr4 build-essential python3
    ```
 
 2. **Clone and install:**

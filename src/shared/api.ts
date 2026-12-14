@@ -1,3 +1,4 @@
+import type { WalkthroughView } from './walkthrough'
 import type { GithubProjectConfig, LinearProjectConfig, Project, ProjectSummary, Repo, Service, Step, StepPhase, Variable } from './model'
 import type { AgentEvent } from './agent'
 import type { Environment } from './environment'
@@ -24,6 +25,9 @@ import type { Chat, NewChat } from './forge'
 import type { CrewStats } from './crew'
 import type { CursorCostsStatus, GitHubAccount, GitHubSignIn, GitHubUser, ImportAssignees, LinearState, LinearStatus, LinearTeam, LinearUser, LinearViewer, PullRequest } from './integrations'
 import type { CommitRules, CommitStyle } from './commits'
+import type { CheckoutStatus, CreatedTag, DeletedTags, GitCommit, GitCommitDetail, GitCompare, GitRefs, GitTagDetail, LogScope, NewTag, ReviewGitPlace, SwitchRequest, SwitchResult, TagCheck, TagFamily, TicketGitRepo } from './git'
+import type { Palette } from './robot'
+import type { QwenVoiceStatus } from './qwenVoice'
 
 export interface RepoInput {
   name: string
@@ -144,6 +148,45 @@ export interface EregionApi {
   getTicket(ticketId: number): Promise<TicketDetail>
   getTicketOutputs(ticketId: number): Promise<TicketOutputs>
   getTicketDiff(ticketId: number): Promise<RepoDiff[]>
+  /** A repo's branches, origin's branches and tags with their families, read from its checkout. Nothing is fetched. */
+  getGitRefs(repoId: number): Promise<GitRefs>
+  /** The project's tag families and their colours, the same in every repo. */
+  listTagFamilies(projectId: number): Promise<TagFamily[]>
+  /** Changes a family's colour for the whole project. */
+  setTagFamilyColour(projectId: number, family: string, colour: Palette): Promise<void>
+  /** The family a repo's "since" lines use; null goes back to the one with the most tags. */
+  setReleaseFamily(repoId: number, family: string | null): Promise<void>
+  /** A page of a repo's commits, newest first. */
+  getGitLog(repoId: number, scope: LogScope, skip: number, limit: number): Promise<GitCommit[]>
+  /** A commit's message, files and where it sits against each tag family. */
+  getGitCommit(repoId: number, sha: string): Promise<GitCommitDetail>
+  getGitTag(repoId: number, name: string): Promise<GitTagDetail>
+  /** The diff for a commit or compare subject (`commit:<repo>:<sha>`, `compare:<repo>:<from>..<to>`). */
+  getGitDiff(subject: string): Promise<RepoDiff[]>
+  /** The commits, pull requests and tickets between two branches, tags or commits. */
+  getGitCompare(repoId: number, from: string, to: string): Promise<GitCompare>
+  /** Your checkout: its branch, against its upstream, and what's changed. */
+  getCheckoutStatus(repoId: number): Promise<CheckoutStatus>
+  /** Switches your checkout's branch; with `stash`, changed files are stashed first. */
+  switchBranch(repoId: number, request: SwitchRequest, stash: boolean): Promise<SwitchResult>
+  /** Fetches origin's branches and tags. */
+  fetchRepo(repoId: number): Promise<void>
+  /** Fast-forwards your checkout's branch to its upstream. */
+  pullRepo(repoId: number): Promise<string>
+  /** What tagging this commit with this name means: name problems, previous tag, order, workflows it starts. */
+  checkTag(repoId: number, sha: string, name: string): Promise<TagCheck>
+  /** Makes an annotated tag, and pushes it (and makes a GitHub release) if asked. */
+  createTag(repoId: number, tag: NewTag): Promise<CreatedTag>
+  /** Pushes a tag that's only here. */
+  pushTag(repoId: number, name: string): Promise<void>
+  /** The tags origin has; null when the repo has no origin. */
+  getOriginTags(repoId: number): Promise<string[] | null>
+  /** Deletes tags here, and with `fromOrigin` on origin (GitHub) too, origin first. */
+  deleteTags(repoId: number, names: string[], fromOrigin: boolean): Promise<DeletedTags>
+  /** Where a ticket's branch sits in each repo it changes: branch point, last release, commits on each side. */
+  getTicketGit(ticketId: number): Promise<TicketGitRepo[]>
+  /** How far a review's PR is past the repo's last release; null when there's no release family. */
+  getReviewGitPlace(reviewId: number): Promise<ReviewGitPlace | null>
   /** Open PRs on the project's repos where your review is requested. */
   listReviewRequests(projectId: number): Promise<ReviewRequest[]>
   /** The project's reviews, each checked on GitHub (or origin) for new commits and comments. */
@@ -162,6 +205,24 @@ export interface EregionApi {
   startAgentReview(reviewId: number, crewId: number | null): Promise<AgentReview>
   /** The review's latest agent review, with its steps and findings; null when it hasn't had one. */
   getAgentReview(reviewId: number): Promise<AgentReview | null>
+  /** A ticket's or a review's latest walkthrough (Interactive review), or null. */
+  getWalkthrough(subject: { ticketId: number } | { reviewId: number }): Promise<WalkthroughView | null>
+  /** Starts a walkthrough of a colleague's PR or branch, with the crew member picked (the first Reviewer if none). An open one is returned as it is. */
+  startReviewWalkthrough(reviewId: number, crewId: number | null): Promise<WalkthroughView>
+  /** Something you said or typed to the guide; `where` says which stop and line you're at. */
+  sayToGuide(walkthroughId: number, text: string, dictated: boolean, where: string): Promise<void>
+  /** You moved to a stop: the one you left counts as heard, and the next stops are written if they aren't. */
+  moveWalkthrough(walkthroughId: number, stopId: string): Promise<void>
+  cancelWalkthroughChange(walkthroughId: number, changeId: string): Promise<void>
+  approveWalkthroughChange(walkthroughId: number, changeId: string): Promise<void>
+  /** Takes a change out of the scratch branch, so later changes are made without it. */
+  rejectWalkthroughChange(walkthroughId: number, changeId: string): Promise<void>
+  retryWalkthroughChange(walkthroughId: number, changeId: string, note: string): Promise<void>
+  dropWalkthroughChange(walkthroughId: number, changeId: string): Promise<void>
+  /** Commits each approved change and moves the ticket on (or pushes a CI fix); `dropFix` throws a CI fix away instead. */
+  finishWalkthrough(walkthroughId: number, options: { dropFix?: boolean }): Promise<void>
+  /** A walkthrough's diff: its range (`walkthrough:<id>`) or one change's (`walkthrough:<id>:<change>`). */
+  getWalkthroughDiff(subject: string): Promise<RepoDiff[]>
   /** The GitHub PR threads of a diff (`ticket:<id>` or `review:<id>`), one entry per repo with a PR. With `markSeen`, comments after now won't count as new next time. */
   getThreads(subject: string, markSeen: boolean): Promise<RepoThreads[]>
   /** Adds a comment to your pending review: a draft only you see until you submit. */
@@ -360,6 +421,21 @@ export interface EregionApi {
   deleteChats(chatIds: number[]): Promise<number>
   /** Sends to the chat's live session, or starts (or resumes) one. */
   sendToChat(chatId: number, text: string, dictated: boolean): Promise<{ runId: number }>
+
+  /** Talk mode is on in a conversation: messages you speak go with a note asking for a spoken answer. */
+  setTalking(on: boolean): Promise<void>
+  /** The Qwen voice (Settings › Voice): whether it's installed, and running. */
+  getQwenVoice(): Promise<QwenVoiceStatus>
+  /** Starts installing it; its status events report each step. */
+  installQwenVoice(): Promise<void>
+  /** Deletes the install (or stops one part way). */
+  removeQwenVoice(): Promise<void>
+  /** Loads the model, so the first reply doesn't wait for it. */
+  warmQwenVoice(): Promise<void>
+  /** Says a sentence; its audio arrives on the voice channel under the same id. */
+  speakQwen(id: number, text: string, voice: string, language: string): Promise<void>
+  /** Drops every sentence up to this id, including the one being said. */
+  clearQwen(id: number): Promise<void>
   /**
    * A Forge chat about the ticket's work, with the crew member of the run you're looking at (or of the ticket's
    * stage). It reads the ticket's code, outputs and PRs, and changes nothing.
@@ -445,6 +521,26 @@ export const API_METHODS = [
   'navFiles',
   'navReadFile',
   'navTextSearch',
+  'getGitRefs',
+  'listTagFamilies',
+  'setTagFamilyColour',
+  'setReleaseFamily',
+  'getGitLog',
+  'getGitCommit',
+  'getGitTag',
+  'getGitDiff',
+  'getGitCompare',
+  'getCheckoutStatus',
+  'switchBranch',
+  'fetchRepo',
+  'pullRepo',
+  'checkTag',
+  'createTag',
+  'pushTag',
+  'getOriginTags',
+  'deleteTags',
+  'getTicketGit',
+  'getReviewGitPlace',
   'listReviewRequests',
   'listReviews',
   'startReview',
@@ -455,6 +551,17 @@ export const API_METHODS = [
   'removeReview',
   'startAgentReview',
   'getAgentReview',
+  'getWalkthrough',
+  'startReviewWalkthrough',
+  'sayToGuide',
+  'moveWalkthrough',
+  'cancelWalkthroughChange',
+  'approveWalkthroughChange',
+  'rejectWalkthroughChange',
+  'retryWalkthroughChange',
+  'dropWalkthroughChange',
+  'finishWalkthrough',
+  'getWalkthroughDiff',
   'getThreads',
   'addReviewThread',
   'replyToThread',
@@ -553,6 +660,13 @@ export const API_METHODS = [
   'deleteChat',
   'deleteChats',
   'sendToChat',
+  'setTalking',
+  'getQwenVoice',
+  'installQwenVoice',
+  'removeQwenVoice',
+  'warmQwenVoice',
+  'speakQwen',
+  'clearQwen',
   'sendTicketToForge',
   'getTicketPrs',
   'markPrsReady',
@@ -568,6 +682,8 @@ export const API_METHODS = [
 /** Pushed from the main process when something changes that screens should refresh for. */
 export type EregionEvent = { type: 'projects-changed' } | { type: 'project-changed'; projectId: number } | { type: 'environment'; environment: Environment }
   | { type: 'run-event'; runId: number; event: AgentEvent }
+  /** A piece of a reply as the agent writes it (Claude Code), for reading it aloud as it comes. `start` begins a new reply. */
+  | { type: 'run-delta'; runId: number; text: string; start: boolean }
   | { type: 'run-state'; runId: number; state: RunView['state']; queued: number }
   | { type: 'crew-changed' }
   | { type: 'ticket-changed'; ticketId: number; projectId: number }
@@ -576,9 +692,12 @@ export type EregionEvent = { type: 'projects-changed' } | { type: 'project-chang
   | { type: 'forge-changed'; projectId: number }
   | { type: 'reviews-changed'; projectId: number }
   | { type: 'agent-review-changed'; projectId: number; reviewId: number }
+  | { type: 'walkthrough-changed'; walkthroughId: number; ticketId: number | null; reviewId: number | null; projectId: number }
   | { type: 'nav-changed' }
   | { type: 'inbox-changed' }
+  | { type: 'git-changed'; repoId: number; projectId: number }
   | { type: 'notice'; title: string; body: string }
+  | { type: 'qwen-voice'; status: QwenVoiceStatus }
 
 export interface EregionBridge extends EregionApi {
   onEvent(listener: (event: EregionEvent) => void): () => void

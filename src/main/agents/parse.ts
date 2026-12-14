@@ -23,8 +23,21 @@ function claudeUsage(usage: Json | undefined): Usage | null {
   }
 }
 
-/** Turns one line of `claude -p --output-format stream-json --verbose` into zero or more events. */
-export function parseClaudeLine(line: string): AgentEvent[] {
+/**
+ * A piece of a reply while the agent is still writing it, for reading it aloud as it comes. Never saved: the
+ * finished reply arrives as a text event. `start` begins a new reply.
+ */
+export interface TextDelta {
+  kind: 'delta'
+  text: string
+  start?: boolean
+}
+
+/**
+ * Turns one line of `claude -p --output-format stream-json --verbose --include-partial-messages` into zero or more
+ * events, and the pieces of a reply as it streams in.
+ */
+export function parseClaudeLine(line: string): (AgentEvent | TextDelta)[] {
   let message: Json
   try {
     message = JSON.parse(line) as Json
@@ -34,6 +47,14 @@ export function parseClaudeLine(line: string): AgentEvent[] {
   switch (message.type) {
     case 'system':
       return message.subtype === 'init' ? [{ kind: 'init', sessionId: String(message.session_id ?? ''), model: String(message.model ?? '') }] : []
+    case 'stream_event': {
+      if (message.parent_tool_use_id) return []
+      const event = (message.event as Json | undefined) ?? {}
+      if (event.type === 'content_block_start' && (event.content_block as Json | undefined)?.type === 'text') return [{ kind: 'delta', text: '', start: true }]
+      const delta = (event.delta as Json | undefined) ?? {}
+      if (event.type === 'content_block_delta' && delta.type === 'text_delta' && typeof delta.text === 'string') return [{ kind: 'delta', text: delta.text }]
+      return []
+    }
     case 'assistant': {
       if (message.parent_tool_use_id) return []
       const events: AgentEvent[] = []

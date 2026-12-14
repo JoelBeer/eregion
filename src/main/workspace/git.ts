@@ -191,13 +191,21 @@ export async function filesToReview(runner: Runner, path: string, base: string):
 }
 
 /** The diff of the ticket branch against its base, for the Diff tab. */
-export async function branchDiff(runner: Runner, path: string, base: string): Promise<string> {
-  return gitIn(runner, path, ['diff', '--no-color', '--find-renames', `${base}...HEAD`], 60_000)
+export async function branchDiff(runner: Runner, path: string, base: string, head = 'HEAD'): Promise<string> {
+  return gitIn(runner, path, ['diff', '--no-color', '--find-renames', ...diffRange(base, head)], 60_000)
 }
 
+/** `base...head`, or the two as they are when base is git's empty tree (a first commit), which has no merge base. */
+function diffRange(base: string, head: string): string[] {
+  return base === EMPTY_TREE_SHA ? [base, head] : [`${base}...${head}`]
+}
+
+const EMPTY_TREE_SHA = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+
 /** Where the branch left its base: the left side of `base...HEAD`, which is what the Diff tab compares against. */
-export async function mergeBase(runner: Runner, path: string, base: string): Promise<string> {
-  return gitIn(runner, path, ['merge-base', base, 'HEAD'], 60_000)
+export async function mergeBase(runner: Runner, path: string, base: string, head = 'HEAD'): Promise<string> {
+  if (base === EMPTY_TREE_SHA) return base
+  return gitIn(runner, path, ['merge-base', base, head], 60_000)
 }
 
 /** The blob and size of each file at a commit; files missing there are left out. One git call, paths on stdin. */

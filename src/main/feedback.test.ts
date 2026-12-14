@@ -1,3 +1,4 @@
+import { defaultPipeline } from '@shared/pipeline'
 import { mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -59,6 +60,8 @@ describe.skipIf(process.platform === 'win32')('merge conflicts', () => {
     await api.checkTools()
     const repo = await makeRepo({ 'README.md': 'app' })
     const project = await api.createProject('Word Magic')
+    // Written before Interactive review joined the default pipeline: these go straight from Review to Pull requests.
+    await api.savePipeline(project.id, defaultPipeline().filter((stage) => stage.kind !== 'interactive-review'))
     await api.addRepo(project.id, { name: 'app', path: repo.clone, runtime: 'native', defaultBranch: 'main' })
     const ticket = await api.createTicket(project.id, 'Show a hint', '')
     await api.startTicket(ticket.id)
@@ -181,6 +184,8 @@ describe.skipIf(process.platform === 'win32')('PR comments', () => {
     await api.checkTools()
     const repo = await makeRepo({ 'README.md': 'app' })
     const project = await api.createProject('Word Magic')
+    // Written before Interactive review joined the default pipeline: these go straight from Review to Pull requests.
+    await api.savePipeline(project.id, defaultPipeline().filter((stage) => stage.kind !== 'interactive-review'))
     await api.addRepo(project.id, { name: 'app', path: repo.clone, runtime: 'native', defaultBranch: 'main' })
     const ticket = await api.createTicket(project.id, 'Show a hint', '')
     await api.startTicket(ticket.id)
@@ -226,6 +231,8 @@ describe.skipIf(process.platform === 'win32')('PR comments', () => {
     const { api } = backend
     const repo = await makeRepo({ 'README.md': 'app' })
     const project = await api.createProject('Word Magic')
+    // Written before Interactive review joined the default pipeline: these go straight from Review to Pull requests.
+    await api.savePipeline(project.id, defaultPipeline().filter((stage) => stage.kind !== 'interactive-review'))
     const added = await api.addRepo(project.id, { name: 'app', path: repo.clone, runtime: 'native', defaultBranch: 'main' })
     const ticket = await api.createTicket(project.id, 'Show a hint', '')
     backend.tickets.update(ticket.id, { stage: 'ci', status: 'idle' })

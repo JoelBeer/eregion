@@ -1,7 +1,9 @@
 import type { ChildProcess } from 'node:child_process'
 import { posix } from 'node:path'
 import type { Runtime } from '@shared/types'
+import { terminalEnvironment } from '@shared/terminal'
 import { collect, start } from './process'
+import { startPty, type Pty, type PtySpawn, type TerminalOptions } from './pty'
 import { posixKillTree, type ExecOptions, type ExecResult, type Runner } from './types'
 
 /**
@@ -46,11 +48,31 @@ export function parseDistroList(output: Buffer): string[] {
 }
 
 /** Runs commands inside a WSL distro from a Windows host. */
+/** The variables a terminal sets that have to cross from Windows into WSL, listed in WSLENV. */
+const TERMINAL_VARIABLES = ['TERM', 'COLORTERM', 'TERM_PROGRAM', 'TERM_PROGRAM_VERSION', 'EREGION_TERMINAL']
+
+/** WSLENV with the terminal's variables added to what's there. */
+export function terminalWslEnv(existing: string | undefined): string {
+  const names = new Set((existing ?? '').split(':').filter(Boolean))
+  for (const name of TERMINAL_VARIABLES) names.add(`${name}/u`)
+  return [...names].join(':')
+}
+
 export class WslRunner implements Runner {
   readonly runtime: Runtime
 
-  constructor(readonly distro: string) {
+  constructor(
+    readonly distro: string,
+    private readonly spawnPty?: PtySpawn
+  ) {
     this.runtime = { kind: 'wsl', distro }
+  }
+
+  /** `wsl.exe --cd` with no command starts your default shell in the distro, logged in, as Windows Terminal does. */
+  openTerminal(options: TerminalOptions): Pty {
+    const env = terminalEnvironment(process.env, options)
+    env.WSLENV = terminalWslEnv(process.env.WSLENV)
+    return startPty({ file: 'wsl.exe', args: ['-d', this.distro, '--cd', options.cwd], env, cols: options.cols, rows: options.rows }, this.spawnPty)
   }
 
   exec(argv: string[], options: ExecOptions = {}): Promise<ExecResult> {

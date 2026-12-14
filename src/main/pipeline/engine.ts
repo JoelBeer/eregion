@@ -2,7 +2,7 @@ import { usageLimitDetail, usageLimitMessage } from '@shared/agent'
 import type { Environment } from '@shared/environment'
 import { branchName, type Project, type Repo } from '@shared/model'
 import { noChangeBlockers, noChangeFindings, parseBuildNotes, parseFixes, parsePlan, parseReview, parseReviewerNotes, parseSpec, planApprovalBlockers, specApprovalBlockers, type ParsedBuildNotes, type ParsedPlan, type Review } from '@shared/outputs'
-import { isGenericStage, nextStage, readsVerdict, REVIEWER_NOTES, sendBackTarget, stageAccess, stageById, verdictFile, writesChecks, writesSpec, type StageConfig, type StageKind } from '@shared/pipeline'
+import { holdsPushes, isGenericStage, nextStage, readsVerdict, REVIEWER_NOTES, sendBackTarget, stageAccess, stageById, verdictFile, writesChecks, writesSpec, type StageConfig, type StageKind } from '@shared/pipeline'
 import { PROGRESS_FILE } from '@shared/progress'
 import { CHECKS_FILE, checksApprovalBlockers, evidenceFiles, parseChecks, parseProof, PROOF_DIR, PROOF_FILE, proofIssues } from '@shared/proof'
 import { composePrompt, NO_CHANGE_MESSAGE, PROGRESS_EXAMPLES, progressPrompt, PROOF_PROMPTS, QUESTIONS_PROMPT, SPEC_PROMPTS } from '@shared/prompts'
@@ -98,6 +98,11 @@ export class PipelineEngine {
   private readonly closing = new Set<number>()
   private readonly locks = new Map<number, Promise<unknown>>()
   private readonly runnerFor: RunnerFor
+  /**
+   * Ends a ticket's open walkthrough (Interactive review) without committing anything, before the ticket leaves
+   * it another way: a send-back, a reset to Plan, a teardown, back to the Backlog. Set once the walkthroughs exist.
+   */
+  beforeLeave: ((ticketId: number, why: string) => Promise<void>) | null = null
 
   constructor(readonly deps: EngineDeps) {
     this.runnerFor = deps.runnerFor ?? runnerForRuntimeId
@@ -511,6 +516,7 @@ export class PipelineEngine {
   }
 
   async teardown(ticket: Ticket): Promise<void> {
+    await this.beforeLeave?.(ticket.id, 'The environment was torn down')
     if (ticket.slot === null) return
     const project = this.project(ticket)
     const affectedRepoIds = project.repos.filter((repo) => ticket.affectedRepos.includes(repo.name)).map((repo) => repo.id)
@@ -1004,7 +1010,10 @@ export class PipelineEngine {
       }
       this.deps.tickets.log(ticket.id, 'git', commits.length ? `Committed ${commits.join(', ')}` : 'Nothing to commit')
     }
-    if (stage.after.some((action) => action.type === 'push')) {
+    // With an Interactive review still to come, nothing is pushed until you've walked through it: the PR stage pushes.
+    if (stage.after.some((action) => action.type === 'push') && holdsPushes(this.stages(ticket), stage.id)) {
+      this.deps.tickets.log(ticket.id, 'git', 'Not pushed yet: Interactive review comes first')
+    } else if (stage.after.some((action) => action.type === 'push')) {
       for (const repo of environment.repos.filter((item) => item.branch !== null)) {
         if (!(await hasOrigin(runner, repo.path))) continue
         const behind = await this.pullFromOrigin(ticket, [repo])
@@ -1080,7 +1089,8 @@ export class PipelineEngine {
     return this.serial(ticketId, async () => {
       let ticket = this.deps.tickets.get(ticketId)
       const shipping = ['pr', 'ci'].includes(this.stage(ticket)?.kind ?? '')
-      if (!shipping && ticket.waitingFor !== 'manual-review' && ticket.waitingFor !== 'approval') throw new Error(`${ticket.key} isn't waiting for you to check it`)
+      if (!shipping && ticket.waitingFor !== 'manual-review' && ticket.waitingFor !== 'approval' && ticket.waitingFor !== 'walkthrough') throw new Error(`${ticket.key} isn't waiting for you to check it`)
+      await this.beforeLeave?.(ticketId, 'You sent it back')
       const target = sendBackTarget(this.stages(ticket), ticket.stage)
       if (!target) throw new Error('There is no earlier stage that changes files')
       if (shipping && ticket.currentRunId !== null) {
@@ -1338,7 +1348,8 @@ export class PipelineEngine {
         profile: 'chat',
         addDirs: [outputs, ...(environment ? Object.values(this.worktreePaths(environment)) : [])],
         conversational: true,
-        recordPrompt: true
+        recordPrompt: true,
+        promptDictated: dictated
       })
       this.deps.tickets.log(ticketId, 'pipeline', `You carried on ${member.name}'s conversation from ${runStage?.name ?? latest.stage} (read-only)`)
       this.deps.onTicketChanged(this.deps.tickets.get(ticketId))

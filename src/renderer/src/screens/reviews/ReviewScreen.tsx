@@ -6,6 +6,8 @@ import { ConversationPanel, useThreads } from '../../components/diff/threads'
 import { errorMessage, useAction, useQuery } from '../../hooks'
 import { href, navigate } from '../../router'
 import { AgentReviewPanel } from './AgentReviewPanel'
+import { useCrew } from '../Board'
+import { useWalkthrough, Walkthrough } from '../walkthrough/Walkthrough'
 import { updatedLabel } from './Reviews'
 
 /**
@@ -14,6 +16,7 @@ import { updatedLabel } from './Reviews'
  */
 export function ReviewScreen({ projectId, reviewId }: { projectId: number; reviewId: number }): ReactElement {
   const review = useQuery(() => window.eregion.getReview(reviewId), [reviewId], (event) => event.type === 'reviews-changed' && event.projectId === projectId)
+  const place = useQuery(() => window.eregion.getReviewGitPlace(reviewId), [reviewId, review.data?.headSha])
   const headSha = review.data?.headSha
   const diff = useQuery(() => window.eregion.getReviewDiff(reviewId), [reviewId, headSha])
   const subject = reviewSubject(reviewId)
@@ -25,6 +28,15 @@ export function ReviewScreen({ projectId, reviewId }: { projectId: number; revie
   const reloadThreads = threads.reload
   const draftsAdded = useCallback(() => void reloadThreads(), [reloadThreads])
   const [confirmRemove, setConfirmRemove] = useState(false)
+  // Interactive review: a guide takes you through the PR out loud, and comments you agree go in your pending review.
+  const crew = useCrew()
+  const walk = useWalkthrough({ reviewId })
+  const [walking, setWalking] = useState(false)
+  const startWalk = useAction(async () => {
+    await window.eregion.startReviewWalkthrough(reviewId, null)
+    setWalking(true)
+  })
+  const walkOpen = walk.view && (walk.view.state === 'preparing' || walk.view.state === 'ready')
 
   // Checks GitHub for new pushes and the PR's state: now, every 2 minutes, and when the window gets focus.
   const check = useCallback(() => {
@@ -82,6 +94,16 @@ export function ReviewScreen({ projectId, reviewId }: { projectId: number; revie
             Open on GitHub
           </button>
         )}
+        {state === 'open' &&
+          (walking || walkOpen ? (
+            <button type="button" className="er-btn er-btn-sm" aria-pressed={walking} onClick={() => setWalking(!walking)}>
+              {walking ? 'Back to the diff' : 'Back to the walkthrough'}
+            </button>
+          ) : (
+            <button type="button" className="er-btn er-btn-sm er-btn-primary" onClick={() => void startWalk.run()} disabled={startWalk.pending} title="A guide takes you through the PR out loud, stop by stop; comments you agree go in your pending review">
+              Walk me through it
+            </button>
+          ))}
         {confirmRemove ? (
           <span style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13 }}>
             Delete this review's worktree? The {isPr ? 'PR' : 'branch'} isn't touched.
@@ -101,8 +123,14 @@ export function ReviewScreen({ projectId, reviewId }: { projectId: number; revie
       <span className="muted" style={{ fontSize: 13, marginTop: -8 }}>
         {current.author ? `${current.author} wants to merge ` : ''}
         <span className="mono">{current.headRef}</span> into <span className="mono">{current.baseRef}</span>
+        {place.data?.since && (
+          <>
+            {' '}· {place.data.count ? `${place.data.count} commit${place.data.count === 1 ? '' : 's'} since` : 'tagged'} <span className="mono">{place.data.since}</span>
+          </>
+        )}
       </span>
       {remove.error && <span className="error-text">{remove.error}</span>}
+      {startWalk.error && <span className="error-text">{startWalk.error}</span>}
 
       {updated && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 14px', borderRadius: 10, background: 'var(--amber-100)', color: 'var(--amber-800)', flexWrap: 'wrap' }}>
@@ -133,9 +161,10 @@ export function ReviewScreen({ projectId, reviewId }: { projectId: number; revie
         onDraftsAdded={draftsAdded}
       />
 
-      {diff.error && <span className="error-text">{diff.error}</span>}
-      {!diff.data && !diff.error && <span className="muted">Loading the diff…</span>}
-      {diff.data && (
+      {walking && <Walkthrough subject={{ reviewId }} crew={crew} />}
+      {!walking && diff.error && <span className="error-text">{diff.error}</span>}
+      {!walking && !diff.data && !diff.error && <span className="muted">Loading the diff…</span>}
+      {!walking && diff.data && (
         <DiffView
           subject={subject}
           repos={diff.data}

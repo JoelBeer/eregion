@@ -392,5 +392,65 @@ export const migrations: string[] = [
     finished_at TEXT
   );
   CREATE INDEX agent_reviews_review ON agent_reviews(review_id);
+  `,
+  // Tag families (plan 6): each family's colour, kept for the whole project once given. `chosen` marks one you
+  // picked rather than one Eregion handed out. A repo's release family is the one "since" lines use; null
+  // means the family with the most tags.
+  `
+  CREATE TABLE tag_families (
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    family TEXT NOT NULL,
+    colour TEXT NOT NULL,
+    chosen INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (project_id, family)
+  );
+  ALTER TABLE repos ADD COLUMN release_family TEXT;
+  `,
+  // Interactive review (plan 8): a walkthrough of a ticket's change (the stage, or a CI fix waiting to be pushed) or
+  // of a colleague's PR, and the changes agreed during it. `from_shas` and `to_shas` are the range walked through,
+  // per repo; `final_shas` is where each ticket branch ended up at Finish, which the next walkthrough starts from.
+  // The walkthrough's text stays in its outputs folder, as findings.json does.
+  `
+  CREATE TABLE walkthroughs (
+    id INTEGER PRIMARY KEY,
+    ticket_id INTEGER REFERENCES tickets(id) ON DELETE CASCADE,
+    review_id INTEGER REFERENCES reviews(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('stage', 'ci-fix', 'pr')),
+    stage_id TEXT,
+    guide_crew_id INTEGER,
+    guide_run_id INTEGER REFERENCES runs(id) ON DELETE SET NULL,
+    chunk_run_id INTEGER REFERENCES runs(id) ON DELETE SET NULL,
+    writing TEXT NOT NULL DEFAULT '[]',
+    from_shas TEXT NOT NULL DEFAULT '{}',
+    to_shas TEXT NOT NULL DEFAULT '{}',
+    final_shas TEXT,
+    state TEXT NOT NULL DEFAULT 'preparing' CHECK (state IN ('preparing', 'ready', 'finishing', 'finished', 'failed')),
+    stop_id TEXT,
+    seen TEXT NOT NULL DEFAULT '[]',
+    ci TEXT,
+    note TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    finished_at TEXT,
+    CHECK (ticket_id IS NOT NULL OR review_id IS NOT NULL)
+  );
+  CREATE INDEX walkthroughs_ticket ON walkthroughs(ticket_id);
+  CREATE INDEX walkthroughs_review ON walkthroughs(review_id);
+  CREATE TABLE walkthrough_changes (
+    id INTEGER PRIMARY KEY,
+    walkthrough_id INTEGER NOT NULL REFERENCES walkthroughs(id) ON DELETE CASCADE,
+    request_id TEXT NOT NULL,
+    stop_id TEXT NOT NULL DEFAULT '',
+    request TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'queued' CHECK (state IN ('queued', 'running', 'checking', 'ready', 'approved', 'rejected', 'failed', 'cancelled', 'dropped', 'posted', 'deleted')),
+    run_id INTEGER REFERENCES runs(id) ON DELETE SET NULL,
+    checkpoints TEXT NOT NULL DEFAULT '{}',
+    subject TEXT,
+    commits TEXT NOT NULL DEFAULT '{}',
+    comment TEXT,
+    note TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (walkthrough_id, request_id)
+  );
   `
 ]

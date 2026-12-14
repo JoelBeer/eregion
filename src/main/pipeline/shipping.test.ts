@@ -92,6 +92,8 @@ describe.skipIf(process.platform === 'win32')('PR and Watch CI', () => {
     await api.checkTools()
     const repo = await makeRepo({ 'README.md': 'app' })
     const project = await api.createProject('Word Magic')
+    // Written before Interactive review joined the default pipeline: these go straight from Review to Pull requests.
+    await api.savePipeline(project.id, defaultPipeline().filter((stage) => stage.kind !== 'interactive-review'))
     await api.addRepo(project.id, { name: 'app', path: repo.clone, runtime: 'native', defaultBranch: 'main' })
     const ticket = await api.createTicket(project.id, 'Show a hint after two wrong guesses', '')
 
@@ -234,6 +236,8 @@ describe.skipIf(process.platform === 'win32')('PR and Watch CI', () => {
     await api.checkTools()
     const repo = await makeRepo({ 'README.md': 'app' })
     const project = await api.createProject('Word Magic')
+    // Written before Interactive review joined the default pipeline: these go straight from Review to Pull requests.
+    await api.savePipeline(project.id, defaultPipeline().filter((stage) => stage.kind !== 'interactive-review'))
     await api.addRepo(project.id, { name: 'app', path: repo.clone, runtime: 'native', defaultBranch: 'main' })
     await api.updateProject(project.id, { github: { draft: false } })
     const ticket = await api.createTicket(project.id, 'Hints', '')
@@ -313,6 +317,8 @@ describe.skipIf(process.platform === 'win32')('Completing from Watch CI', () => 
     await api.checkTools()
     const repo = await makeRepo({ 'README.md': 'app' })
     const project = await api.createProject('Word Magic')
+    // Written before Interactive review joined the default pipeline: these go straight from Review to Pull requests.
+    await api.savePipeline(project.id, defaultPipeline().filter((stage) => stage.kind !== 'interactive-review'))
     await api.addRepo(project.id, { name: 'app', path: repo.clone, runtime: 'native', defaultBranch: 'main' })
     await api.updateProject(project.id, { github: { draft: false } })
     const ticket = await api.createTicket(project.id, 'Hints', '')
@@ -361,9 +367,11 @@ describe.skipIf(process.platform === 'win32')('Intelligent review', () => {
     await api.checkTools()
     const repo = await makeRepo({ 'README.md': 'app' })
     const project = await api.createProject('Word Magic')
+    // Written before Interactive review joined the default pipeline: these go straight from Review to Pull requests.
+    await api.savePipeline(project.id, defaultPipeline().filter((stage) => stage.kind !== 'interactive-review'))
     await api.addRepo(project.id, { name: 'app', path: repo.clone, runtime: 'native', defaultBranch: 'main' })
     await api.updateProject(project.id, { github: { draft: false } })
-    const [planStage, build, review, prStage] = defaultPipeline()
+    const [planStage, build, review, prStage] = defaultPipeline().filter((stage) => stage.kind !== 'interactive-review')
     await api.savePipeline(project.id, [planStage, build, review, stageFromTemplate('intelligent-review', [planStage, build, review, prStage], 3), prStage])
     const ticket = await api.createTicket(project.id, 'Hints', '')
 

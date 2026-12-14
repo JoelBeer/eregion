@@ -37,7 +37,7 @@ describe.skipIf(process.platform === 'win32')('AgentManager', () => {
     const runs = new RunStore(db)
     const crew = new CrewStore(db).ensureDefaults('claude-code')
     const notices: RunNotice[] = []
-    const manager = new AgentManager(runs, (notice) => notices.push(notice), () => FAKE)
+    const manager = new AgentManager(runs, (notice) => notice.type !== 'run-delta' && notices.push(notice), () => FAKE)
     const project = db.prepare("INSERT INTO projects (name, initials, color) VALUES ('P', 'P', '#000')").run()
     const ticket = db.prepare("INSERT INTO tickets (project_id, key, title) VALUES (?, 'P-1', 'T')").run(project.lastInsertRowid)
     const cwd = await mkdtemp(join(tmpdir(), 'eregion-manager-'))
@@ -63,6 +63,22 @@ describe.skipIf(process.platform === 'win32')('AgentManager', () => {
     expect(notices.some((notice) => notice.type === 'run-event' && notice.event.kind === 'text')).toBe(true)
     expect(notices.at(-1)).toEqual({ type: 'run-state', runId, state: 'done', queued: 0 })
     expect(() => manager.send(runId, 'late', 'now')).toThrow('This run has ended')
+  })
+
+  it("adds talk mode's note to spoken messages only, and passes on replies as they stream without saving the pieces", async () => {
+    const { runs, crew, ticketId, cwd } = await setup()
+    let talking = true
+    const notices: { type: string }[] = []
+    const manager = new AgentManager(runs, (notice) => notices.push(notice), () => FAKE, undefined, () => (talking ? 'Answer briefly.' : null))
+    const spoken = manager.start({ ticketId, stage: 'build', crew: crew[1], runner: new NativeRunner(), cwd, prompt: 'hi', profile: 'build', recordPrompt: true, promptDictated: true })
+    expect((await spoken.done).lastText).toBe('You said: hi\n\nAnswer briefly..')
+    const typed = manager.start({ ticketId, stage: 'build', crew: crew[1], runner: new NativeRunner(), cwd, prompt: 'hi', profile: 'build', recordPrompt: true })
+    expect((await typed.done).lastText).toBe('You said: hi.')
+    talking = false
+    const off = manager.start({ ticketId, stage: 'build', crew: crew[1], runner: new NativeRunner(), cwd, prompt: 'hi', profile: 'build', recordPrompt: true, promptDictated: true })
+    expect((await off.done).lastText).toBe('You said: hi.')
+    expect(notices.some((notice) => notice.type === 'run-delta')).toBe(true)
+    expect(manager.view(spoken.runId).events.map((event) => event.kind)).not.toContain('delta')
   })
 
   it('marks runs left over from a previous session as stopped', async () => {

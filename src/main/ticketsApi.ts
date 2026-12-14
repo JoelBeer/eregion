@@ -281,7 +281,8 @@ export function createTicketsApi(deps: TicketsApiDeps): TicketsApi {
       const kind = evidenceKind(clean)
       if (kind === 'video' || kind === 'image') {
         if (bytes > PROOF_MEDIA_LIMIT) return { path: clean, text: null, dataUrl: null, problem: `It's ${Math.round(bytes / 1024 / 1024)} MB, too big to show here. It's in ${file}` }
-        const encoded = await runner.exec(['base64', '-w', '0', file])
+        // No `-w 0`: macOS's base64 doesn't have it (GNU's wraps without it), so strip the line breaks instead.
+        const encoded = await runner.exec(['sh', '-c', 'encoded=$(base64 < "$1") && printf %s "$encoded" | tr -d "\\n"', 'sh', file])
         if (encoded.code !== 0) return { path: clean, text: null, dataUrl: null, problem: "The file couldn't be read" }
         const mime = EVIDENCE_MIME[clean.split('.').at(-1)?.toLowerCase() ?? ''] ?? 'application/octet-stream'
         return { path: clean, text: null, dataUrl: `data:${mime};base64,${encoded.stdout.trim()}`, problem: null }

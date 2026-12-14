@@ -125,9 +125,9 @@ describe.skipIf(process.platform === 'win32')('PipelineEngine', () => {
     expect(current).toMatchObject({ status: 'needs_you', loop: 2, loops: { review: { failures: 1, extra: 0 } }, returnedFrom: null, affectedRepos: ['app'], slot: 1 })
     expect(current.planApprovedAt).not.toBeNull()
 
-    // Eregion committed each Build pass on the ticket branch and pushed it to origin.
+    // Eregion committed each Build pass on the ticket branch, and pushed nothing: Interactive review comes first.
     expect(git(repo.clone, 'log', '--format=%s', 'wm-1-hints', '-3').split('\n')).toEqual(['WM-1: Hints (build pass 2)', 'WM-1: Hints (build pass 1)', 'Initial commit'])
-    expect(git(repo.origin, 'branch', '--list', 'wm-1-hints')).toContain('wm-1-hints')
+    expect(git(repo.origin, 'branch', '--list', 'wm-1-hints')).toBe('')
     expect(runs.forTicket(ticket.id).map((run) => [run.stage, run.loop, run.result])).toEqual([
       ['plan', 1, 'done'],
       ['build', 1, 'done'],
