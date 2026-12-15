@@ -40,7 +40,7 @@ export class NativeRunner implements Runner {
 
   exec(argv: string[], options: ExecOptions = {}): Promise<ExecResult> {
     const [file, ...args] = argv
-    return collect(file, args, { cwd: options.cwd, env: commandEnvironment(options.env), timeoutMs: options.timeoutMs, input: options.input })
+    return collect(file, args, { cwd: options.cwd, env: commandEnvironment(options.env), timeoutMs: options.timeoutMs, input: options.input, signal: options.signal })
   }
 
   spawn(argv: string[], options: ExecOptions = {}): ChildProcess {

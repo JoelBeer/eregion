@@ -563,6 +563,11 @@ export function createBackend(db: Db, host: Host, options: BackendOptions = {}):
       await new Promise((resolve) => setImmediate(resolve))
       return workspaces.get(key) as Environment
     },
+    stopTestRun: async (projectId) => {
+      const key = testRunKey(projectId)
+      workspaces.stopSetup(key)
+      return workspaces.get(key) ?? null
+    },
     tearDownTestRun: async (projectId) => {
       const key = testRunKey(projectId)
       const environment = workspaces.get(key)

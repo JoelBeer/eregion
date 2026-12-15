@@ -36,6 +36,8 @@ export class Workspaces {
   private readonly environments = new Map<string, Environment>()
   private readonly homes = new Map<string, Promise<string>>()
   private readonly repoLocks = new Map<string, Promise<unknown>>()
+  /** One per environment while its setup runs, so it can be stopped. */
+  private readonly setups = new Map<string, AbortController>()
   /** Called before a worktree is removed, to stop the terminals open in it (plan 7). */
   beforeRemove: ((path: string) => Promise<void>) | null = null
 
@@ -233,11 +235,39 @@ export class Workspaces {
     environment.services = [...kept, ...live.filter((item) => !kept.some((old) => same(item, old)))]
   }
 
+  /** Whether an environment's setup is running now. */
+  isSettingUp(key: string): boolean {
+    return this.setups.has(key)
+  }
+
+  /**
+   * Stops an environment's setup: the running step is killed with everything it started, no further step runs and
+   * the services don't start. The environment ends up failed with "Setup was stopped", ready to tear down. Returns
+   * false when no setup is running.
+   */
+  stopSetup(key: string): boolean {
+    const controller = this.setups.get(key)
+    if (!controller) return false
+    controller.abort()
+    return true
+  }
+
   /**
    * Creates the ticket's worktrees, runs setup and starts services. Resolves when the environment
    * is ready or has failed; progress is reported through onChange as it happens.
    */
   async create(key: string, project: Project, ticket: WorkspaceTicket, options: WorkspaceOptions = {}): Promise<Environment> {
+    this.setups.get(key)?.abort()
+    const controller = new AbortController()
+    this.setups.set(key, controller)
+    try {
+      return await this.setUp(key, project, ticket, options, controller.signal)
+    } finally {
+      if (this.setups.get(key) === controller) this.setups.delete(key)
+    }
+  }
+
+  private async setUp(key: string, project: Project, ticket: WorkspaceTicket, options: WorkspaceOptions, signal: AbortSignal): Promise<Environment> {
     const context = recipeContext(project.variables, ticket)
     const variableErrors = Object.entries(context.variables.errors)
     const environment: Environment = {
@@ -269,6 +299,7 @@ export class Workspaces {
     }
 
     const setUpRepo = async (repo: Repo, state: EnvironmentRepo): Promise<boolean> => {
+      if (signal.aborted) return false
       const runner = this.runnerFor(repo.runtime, project)
       const worktreeStep: EnvironmentStep = { label: state.branch ? `Create worktree on ${state.branch}` : `Create worktree at ${repo.defaultBranch} (read-only for this ticket)`, status: 'running', output: '' }
       state.steps.push(worktreeStep)
@@ -293,7 +324,7 @@ export class Workspaces {
       const offset = state.steps.length
       const { ok } = await runSteps(
         this.projects.steps(repo.id, 'setup'),
-        { runner, cwd: state.path, mainPath: repo.path, lookup: context.lookupFor({ name: repo.name, path: state.path, mainPath: repo.path }) },
+        { runner, cwd: state.path, mainPath: repo.path, lookup: context.lookupFor({ name: repo.name, path: state.path, mainPath: repo.path }), signal },
         (result) => {
           state.steps[offset + result.index] = stepFrom(result)
           if (result.status) options.log?.(`step-${result.status}`, `${repo.name}: ${result.label}${result.status === 'failed' ? `\n${result.output}` : ''}`)
@@ -314,6 +345,11 @@ export class Workspaces {
           break
         }
       }
+    }
+    if (signal.aborted) {
+      this.update(environment, { phase: 'failed', error: 'Setup was stopped' })
+      options.log?.('environment', 'Setup was stopped')
+      return environment
     }
     if (!ok) {
       this.update(environment, { phase: 'failed', error: 'A setup step failed' })

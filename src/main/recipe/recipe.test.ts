@@ -114,6 +114,45 @@ describe.skipIf(process.platform === 'win32')('runSteps', () => {
     expect(results[0].status).toBe('failed')
     expect(results[0].durationMs).toBeLessThan(5000)
   })
+
+  it('stops the running step and everything it started, and runs nothing after it', async () => {
+    const { worktree, target } = await workspace()
+    const controller = new AbortController()
+    const seen: string[] = []
+    // The step starts a child that would write a file after 3 seconds; stopping must kill that child too.
+    const running = runSteps(
+      [
+        { config: { type: 'command', command: '(sleep 3; touch late.txt) & wait' }, options: { continueOnError: true } },
+        { config: { type: 'command', command: 'touch never.txt' }, options: {} }
+      ],
+      { ...target, signal: controller.signal },
+      (step) => {
+        if (!step.status) {
+          seen.push(`start ${step.index}`)
+          setTimeout(() => controller.abort(), 300)
+        }
+      }
+    )
+    const { ok, stopped, results } = await running
+    expect(ok).toBe(false)
+    expect(stopped).toBe(true)
+    expect(seen).toEqual(['start 0'])
+    expect(results).toHaveLength(1)
+    expect(results[0]).toMatchObject({ status: 'failed', output: 'Stopped' })
+    expect(results[0].durationMs).toBeLessThan(2500)
+    await new Promise((resolve) => setTimeout(resolve, 3500))
+    expect(await runner.exists(join(worktree, 'late.txt'))).toBe(false)
+    expect(await runner.exists(join(worktree, 'never.txt'))).toBe(false)
+  }, 10_000)
+
+  it('runs nothing when it is stopped before it starts', async () => {
+    const { worktree, target } = await workspace()
+    const controller = new AbortController()
+    controller.abort()
+    const { ok, stopped, results } = await runSteps([{ config: { type: 'command', command: 'touch never.txt' }, options: {} }], { ...target, signal: controller.signal })
+    expect({ ok, stopped, results }).toEqual({ ok: false, stopped: true, results: [] })
+    expect(await runner.exists(join(worktree, 'never.txt'))).toBe(false)
+  })
 })
 
 function freePort(): Promise<number> {

@@ -86,6 +86,34 @@ describe.skipIf(process.platform === 'win32')('Workspaces', () => {
     await expect(readFile(join(root, 'test-project', 'work', 'TP-7'), 'utf8')).rejects.toThrow('ENOENT')
   }, 60_000)
 
+  it('stops a setup that is running: no further step, no services, and it can be torn down', async () => {
+    const { workspaces, project, apiRepo, store, port } = context
+    store.saveSteps(apiRepo.id, 'setup', [
+      { config: { type: 'command', command: 'sleep 20' }, options: {} },
+      { config: { type: 'command', command: 'touch never.txt' }, options: {} }
+    ])
+    const ticket = { key: 'TP-9', title: 'Stop', slot: 1, branch: 'tp-9-stop', affectedRepoIds: [apiRepo.id] }
+    expect(workspaces.stopSetup('ticket:9')).toBe(false)
+
+    const creating = workspaces.create('ticket:9', project, ticket)
+    while (!workspaces.get('ticket:9')?.repos[0].steps.some((step) => step.label === 'sleep 20')) await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(workspaces.isSettingUp('ticket:9')).toBe(true)
+    expect(workspaces.stopSetup('ticket:9')).toBe(true)
+
+    const environment = await creating
+    expect(environment.phase).toBe('failed')
+    expect(environment.error).toBe('Setup was stopped')
+    expect(environment.repos[0].steps.at(-1)).toMatchObject({ label: 'sleep 20', status: 'failed', output: 'Stopped' })
+    expect(environment.repos[1].steps).toEqual([])
+    expect(environment.services).toEqual([])
+    expect(await portOpen(port)).toBe(false)
+    expect(workspaces.isSettingUp('ticket:9')).toBe(false)
+    expect(await context.workspaces.worktreePath(project, apiRepo, 'TP-9').then((path) => readFile(join(path, 'never.txt')).catch(() => null))).toBeNull()
+
+    const torn = await workspaces.teardown('ticket:9', project, ticket, { deleteBranch: true })
+    expect(torn.phase).toBe('torn-down')
+  }, 60_000)
+
   it('reuses the branch when a ticket environment is created again, and can delete it at teardown', async () => {
     const { workspaces, project, apiRepo } = context
     const ticket = { key: 'TP-8', title: 'Again', slot: 2, branch: 'tp-8-again', affectedRepoIds: [apiRepo.id] }

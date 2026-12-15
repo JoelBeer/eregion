@@ -15,6 +15,8 @@ export interface ExecOptions {
   timeoutMs?: number
   /** Written to the process's stdin, which is then closed. */
   input?: string
+  /** Stops the command and everything it started when aborted (exec only). */
+  signal?: AbortSignal
 }
 
 export interface ExecResult {

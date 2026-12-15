@@ -140,6 +140,8 @@ export interface EregionApi {
   previewVariables(projectId: number, variables?: Variable[]): Promise<VariablePreview>
 
   startTestRun(projectId: number): Promise<Environment>
+  /** Stops the test run's setup while it runs: the running step is killed and the services don't start. */
+  stopTestRun(projectId: number): Promise<Environment | null>
   tearDownTestRun(projectId: number): Promise<Environment | null>
   getEnvironment(key: string): Promise<Environment | null>
   finishSetup(projectId: number): Promise<Project>
@@ -493,6 +495,7 @@ export const API_METHODS = [
   'saveServices',
   'previewVariables',
   'startTestRun',
+  'stopTestRun',
   'tearDownTestRun',
   'getEnvironment',
   'finishSetup',

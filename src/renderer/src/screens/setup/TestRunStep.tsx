@@ -23,6 +23,10 @@ export function TestRunStep({ project }: StepProps): ReactElement {
     setReachedReady(false)
     setEnvironment(await window.eregion.startTestRun(project.id))
   })
+  const stop = useAction(async () => {
+    const stopped = await window.eregion.stopTestRun(project.id)
+    if (stopped) setEnvironment(stopped)
+  })
   const tearDown = useAction(async () => setEnvironment(await window.eregion.tearDownTestRun(project.id)))
   const finish = useAction(async () => {
     await window.eregion.finishSetup(project.id)
@@ -53,6 +57,11 @@ export function TestRunStep({ project }: StepProps): ReactElement {
               {environment ? 'Run again' : 'Start test run'}
             </button>
           )}
+          {phase === 'setting-up' && (
+            <button type="button" className="er-btn" onClick={() => void stop.run()} disabled={stop.pending} title="Stops the step that's running, and everything it started. Nothing after it runs. Then tear down.">
+              {stop.pending ? 'Stopping…' : 'Stop'}
+            </button>
+          )}
           {(phase === 'ready' || phase === 'failed' || phase === 'teardown-failed') && (
             <button type="button" className="er-btn" onClick={() => void tearDown.run()} disabled={tearDown.pending}>
               Tear down
@@ -73,7 +82,7 @@ export function TestRunStep({ project }: StepProps): ReactElement {
           </span>
         )}
         {environment?.error && <span className="error-text">{environment.error}</span>}
-        {(start.error || tearDown.error) && <span className="error-text">{start.error ?? tearDown.error}</span>}
+        {(start.error || stop.error || tearDown.error) && <span className="error-text">{start.error ?? stop.error ?? tearDown.error}</span>}
       </section>
 
       {environment?.repos.map((repo) => (

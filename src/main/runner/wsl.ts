@@ -76,7 +76,7 @@ export class WslRunner implements Runner {
   }
 
   exec(argv: string[], options: ExecOptions = {}): Promise<ExecResult> {
-    return collect('wsl.exe', wslArgs(this.distro, argv, options), { timeoutMs: options.timeoutMs, input: options.input })
+    return collect('wsl.exe', wslArgs(this.distro, argv, options), { timeoutMs: options.timeoutMs, input: options.input, signal: options.signal })
   }
 
   spawn(argv: string[], options: ExecOptions = {}): ChildProcess {
