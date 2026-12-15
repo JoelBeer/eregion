@@ -103,9 +103,10 @@ interface TicketRow {
   slot: number | null
   branch: string | null
   affected_repos: string
+  base_branches: string
   current_run_id: number | null
   plan_approved_at: string | null
-  outcome: 'no-change' | null
+  outcome: 'no-change' | 'split' | null
   created_at: string
   updated_at: string
 }
@@ -133,6 +134,7 @@ function toTicket(row: TicketRow): Ticket {
     slot: row.slot,
     branch: row.branch,
     affectedRepos: JSON.parse(row.affected_repos) as string[],
+    baseBranches: JSON.parse(row.base_branches) as Record<string, string>,
     currentRunId: row.current_run_id,
     planApprovedAt: row.plan_approved_at,
     outcome: row.outcome,
@@ -173,6 +175,7 @@ const COLUMNS: Record<keyof TicketPatch, string> = {
   slot: 'slot',
   branch: 'branch',
   affectedRepos: 'affected_repos',
+  baseBranches: 'base_branches',
   currentRunId: 'current_run_id',
   planApprovedAt: 'plan_approved_at',
   outcome: 'outcome'
@@ -219,7 +222,7 @@ export class TicketStore {
     for (const [key, value] of Object.entries(patch) as [keyof TicketPatch, unknown][]) {
       if (value === undefined) continue
       sets.push(`${COLUMNS[key]} = ?`)
-      values.push(key === 'linear' || key === 'affectedRepos' || key === 'loops' || key === 'ignoredChecks' ? JSON.stringify(value) : value)
+      values.push(key === 'linear' || key === 'affectedRepos' || key === 'baseBranches' || key === 'loops' || key === 'ignoredChecks' ? JSON.stringify(value) : value)
     }
     if (sets.length > 0) {
       this.db.prepare(`UPDATE tickets SET ${sets.join(', ')}, updated_at = datetime('now') WHERE id = ?`).run(...values, id)

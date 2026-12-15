@@ -398,7 +398,7 @@ export function TicketScreen({ projectId, ticketId, tab, thread = null }: { proj
     return {
       label: `${stage.name}${member ? ` · ${member.name}` : ''}`,
       // A ticket closed in Plan as no change needed went through Plan only.
-      state: (ticket.stage === 'done' && (ticket.outcome !== 'no-change' || stage.kind === 'plan')) || (currentIndex >= 0 && index < currentIndex) ? 'done' : index === currentIndex ? 'current' : 'todo'
+      state: (ticket.stage === 'done' && (ticket.outcome === null || stage.kind === 'plan')) || (currentIndex >= 0 && index < currentIndex) ? 'done' : index === currentIndex ? 'current' : 'todo'
     }
   })
   const stage = stages[currentIndex]
@@ -525,7 +525,7 @@ export function TicketScreen({ projectId, ticketId, tab, thread = null }: { proj
         </section>
       )}
       {ticket.stage === 'backlog' && <LinearDetails ticket={ticket} />}
-      {ticket.stage === 'done' && <DoneSummary prs={prs} runs={detail.runs} noChange={ticket.outcome === 'no-change'} />}
+      {ticket.stage === 'done' && <DoneSummary prs={prs} runs={detail.runs} noChange={ticket.outcome === 'no-change'} split={ticket.outcome === 'split'} />}
 
       <StopBanner ticket={ticket} crew={crewForStage(stage, crew)} />
       <PrFeedback ticket={ticket} prs={prs} canSendBack={Boolean(stage && (stage.kind === 'pr' || stage.kind === 'ci' || ticket.waitingFor === 'manual-review' || ticket.waitingFor === 'approval' || ticket.waitingFor === 'walkthrough'))} picking={picking} onPicking={setPicking} />

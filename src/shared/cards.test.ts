@@ -25,6 +25,7 @@ const base: Ticket = {
   slot: 1,
   branch: 'wm-1-hints',
   affectedRepos: ['app'],
+  baseBranches: {},
   currentRunId: 3,
   planApprovedAt: null,
   outcome: null,

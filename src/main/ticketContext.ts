@@ -1,3 +1,4 @@
+import { ticketBase } from '@shared/subIssues'
 import type { PrCheck, PullRequest } from '@shared/integrations'
 import { checkIgnored, DEFAULT_CI } from '@shared/pipeline'
 import type { PipelineEngine } from './pipeline/engine'
@@ -55,7 +56,7 @@ export async function ticketContext(deps: TicketContextDeps, ticketId: number, f
   if (ticket.branch) {
     for (const repo of project.repos) {
       if (!(await branchExists(runner, repo.path, ticket.branch))) continue
-      const range = `origin/${repo.defaultBranch}...${ticket.branch}`
+      const range = `origin/${ticketBase(ticket, repo)}...${ticket.branch}`
       const stat = await gitIn(runner, repo.path, ['diff', '--stat', range]).catch(() => '')
       if (!stat.trim()) continue
       const file = runner.join(folder, `changes-${repo.name}.diff`)

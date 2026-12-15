@@ -9,16 +9,23 @@ import type { RunningService, ServiceManager } from '../recipe/services'
 import { runSteps, type StepResult } from '../recipe/steps'
 import type { Runner } from '../runner'
 import type { RunnerFor } from '../runner/types'
-import { baseRef, branchExists, ensureWorktree, gitIn, removeWorktree, updateFromBase as bringInBase } from './git'
+import { ticketBase } from '@shared/subIssues'
+import { baseRef, branchExists, ensureWorktree, gitIn, parentBase, removeWorktree, updateFromBase as bringInBase } from './git'
 
 export interface WorkspaceTicket extends TicketValues {
   /** Repos the plan changes. They get the ticket branch; the rest stay detached at the base branch. */
   affectedRepoIds: number[]
+  /** Bases already chosen for the ticket branch, by repo name (Ticket.baseBranches). */
+  baseBranches?: Record<string, string>
+  /** A sub-issue's parent: its feature branch, and whether it's yours (only then may Eregion create the branch). */
+  parent?: { branch: string; mine: boolean } | null
 }
 
 export interface WorkspaceOptions {
   /** Called for every log line worth keeping with the ticket. */
   log?: (kind: string, message: string) => void
+  /** Called when a repo's ticket branch is first given a base other than the default branch, to keep it on the ticket. */
+  onBase?: (repoName: string, branch: string) => void
   /** Delete the ticket branch at teardown (used by the test run). */
   deleteBranch?: boolean
 }
@@ -307,7 +314,8 @@ export class Workspaces {
       try {
         const started = Date.now()
         const outcome = await this.withRepoLock(repo, async () => {
-          const { ref, fetched } = await baseRef(runner, repo.path, repo.defaultBranch)
+          const base = state.branch ? await this.ticketBranchBase(runner, repo, ticket, state.branch, options) : repo.defaultBranch
+          const { ref, fetched } = await baseRef(runner, repo.path, base)
           const result = await ensureWorktree(runner, repo.path, state.path, ref, state.branch)
           return `${result === 'created' ? 'Created' : result === 'switched' ? 'Switched to the ticket branch in' : 'Reused'} ${state.path} from ${ref}${fetched ? '' : ' (not fetched: offline or no origin)'}`
         })
@@ -363,6 +371,23 @@ export class Workspaces {
     return environment
   }
 
+  /**
+   * The base for a repo's ticket branch. One chosen before is kept. A sub-issue whose branch doesn't exist yet starts
+   * from its parent's feature branch (see parentBase); a branch made before the ticket had a parent stays on the default.
+   */
+  private async ticketBranchBase(runner: Runner, repo: Repo, ticket: WorkspaceTicket, branch: string, options: WorkspaceOptions): Promise<string> {
+    const chosen = ticket.baseBranches?.[repo.name]
+    if (chosen) return chosen
+    if (!ticket.parent || (await branchExists(runner, repo.path, branch))) return repo.defaultBranch
+    const { branch: base, created } = await parentBase(runner, repo.path, { parentBranch: ticket.parent.branch, defaultBranch: repo.defaultBranch, create: ticket.parent.mine })
+    if (created) options.log?.('git', `${repo.name}: created the parent's branch ${base} from ${repo.defaultBranch}`)
+    if (base !== repo.defaultBranch) {
+      options.log?.('git', `${repo.name}: ${branch} starts from the parent's branch ${base}`)
+      options.onBase?.(repo.name, base)
+    }
+    return base
+  }
+
   async startServices(key: string, project: Project, ticket: TicketValues): Promise<void> {
     const environment = this.environments.get(key)
     if (!environment) throw new Error('No environment for this ticket')
@@ -407,9 +432,10 @@ export class Workspaces {
         const runner = this.runnerFor(repo.runtime, project)
         const path = await this.worktreePath(project, repo, ticket.key)
         if (!(await runner.exists(path))) continue
+        const onTicketBranch = ticket.affectedRepoIds.includes(repo.id)
         const outcome = await this.withRepoLock(repo, async () => {
-          const { ref } = await baseRef(runner, repo.path, repo.defaultBranch)
-          return bringInBase(runner, path, ref, ticket.affectedRepoIds.includes(repo.id))
+          const { ref } = await baseRef(runner, repo.path, onTicketBranch ? ticketBase({ baseBranches: ticket.baseBranches ?? {} }, repo) : repo.defaultBranch)
+          return bringInBase(runner, path, ref, onTicketBranch)
         })
         options.log?.('git', `${repo.name}: ${outcome}`)
       }

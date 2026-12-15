@@ -62,6 +62,8 @@ export interface LinearIssue {
   assignee: { id: string; name: string } | null
   labels: string[]
   comments: { author: string; body: string; createdAt: string }[]
+  /** The issue this one is a sub-issue of, if any: its direct parent only. */
+  parent: { id: string; identifier: string; title: string; url: string; assigneeId: string | null } | null
 }
 
 export const OAUTH_PORTS = [47321, 47322, 47323] as const

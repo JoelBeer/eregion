@@ -37,7 +37,7 @@ function issue(identifier: string, overrides: Partial<LinearIssue> = {}): Record
 }
 
 /** A Linear stand-in that answers by query text, and records every call. */
-function fakeLinear(handlers: { assigned?: () => unknown[]; byId?: (ids: string[]) => unknown[]; documents?: () => { id: string; title: string }[] } = {}) {
+function fakeLinear(handlers: { assigned?: () => unknown[]; byId?: (ids: string[]) => unknown[]; documents?: () => { id: string; title: string }[]; created?: Record<string, unknown>[] } = {}) {
   const calls: Call[] = []
   const fetchImpl: FetchLike = async (url, init) => {
     calls.push({ url, headers: init.headers, body: init.body })
@@ -53,6 +53,14 @@ function fakeLinear(handlers: { assigned?: () => unknown[]; byId?: (ids: string[
     if (query.includes('issues(filter: $filter')) return respond(200, { data: { issues: { nodes: handlers.assigned?.() ?? [], pageInfo: { hasNextPage: false, endCursor: null } } } })
     if (query.includes('id: { in: $ids }')) return respond(200, { data: { issues: { nodes: handlers.byId?.(variables.ids as string[]) ?? [] } } })
     if (query.includes('documents(first')) return respond(200, { data: { issue: { documents: { nodes: handlers.documents?.() ?? [] } } } })
+    if (query.includes('issueCreate')) {
+      const input = variables.input as { title: string; parentId?: string }
+      const created = { ...issue(`WM-${100 + calls.filter((call) => call.body.includes('issueCreate')).length}`, { title: input.title }), parent: input.parentId ? { id: input.parentId, identifier: input.parentId.replace('id-', ''), title: 'Parent', url: 'https://linear.app/wm/issue/parent', assignee: { id: 'u-joel' } } : null }
+      handlers.created?.push(created)
+      return respond(200, { data: { issueCreate: { success: true, issue: created } } })
+    }
+    if (/issue\(id: \$id\) \{\s+id identifier/.test(query)) return respond(200, { data: { issue: handlers.created?.find((item) => item.identifier === variables.id) } })
+    if (query.includes('documentCreate')) return respond(200, { data: { documentCreate: { success: true, document: { url: `https://linear.app/wm/document/${String((variables.input as { title: string }).title)}` } } } })
     if (query.includes('commentCreate') || query.includes('issueUpdate') || query.includes('attachmentLinkURL') || query.includes('documentCreate') || query.includes('documentUpdate')) return respond(200, { data: { ok: { success: true } } })
     return respond(200, { errors: [{ message: `Unexpected query: ${query.slice(0, 40)}` }] })
   }
@@ -150,6 +158,31 @@ describe('Linear through IssueSync', () => {
     expect(ticket).toMatchObject({ key: 'WM-5', linearId: 'id-WM-5', stage: 'backlog', url: 'https://linear.app/wm/issue/WM-5' })
     expect(ticket.linear).toMatchObject({ isNew: true, priority: 'High', priorityLevel: 2, labels: ['Bug'], state: 'Backlog' })
     expect(notices).toEqual(['WM-5 assigned to you'])
+  })
+
+  it('splits a ticket into sub-issues: created under its issue with their plans, and imported under it', async () => {
+    const { sync, tickets, project, linear } = await setup({ created: [] })
+    const parent = tickets.create({ projectId: project.id, key: 'WM-5', title: 'Guild invites', linearId: 'id-WM-5', linear: { source: 'linear' } })
+    const keys = await sync.split(parent, [{ title: 'Invite links', description: 'Make links', plan: '1. Add table' }, { title: 'Accept invites', description: '', plan: '1. Wire it' }], project)
+    expect(keys).toEqual(['WM-101', 'WM-102'])
+    const sent = linear.calls.map((call) => JSON.parse(call.body) as { query: string; variables: Record<string, { [key: string]: unknown }> })
+    expect(sent.filter((call) => call.query.includes('issueCreate')).map((call) => call.variables.input)).toEqual([
+      { teamId: 'team-wm', title: 'Invite links', description: 'Make links\n\n## Plan\n\n1. Add table', assigneeId: 'u-joel', parentId: 'id-WM-5' },
+      { teamId: 'team-wm', title: 'Accept invites', description: '## Plan\n\n1. Wire it', assigneeId: 'u-joel', parentId: 'id-WM-5' }
+    ])
+    expect(sent.filter((call) => call.query.includes('documentCreate')).map((call) => (call.variables.input as { issueId: string; title: string }).title)).toEqual(['Plan – WM-101', 'Plan – WM-102'])
+    expect(tickets.findByKey(project.id, 'WM-101')?.linear.parent).toMatchObject({ id: 'id-WM-5', key: 'WM-5', mine: true })
+  })
+
+  it("keeps a sub-issue's direct parent for context, marking whether the parent is mine, without importing the parent", async () => {
+    const parent = (identifier: string, assigneeId: string | null) => ({ id: `id-${identifier}`, identifier, title: `Feature ${identifier}`, url: `https://linear.app/wm/issue/${identifier}`, assignee: assigneeId ? { id: assigneeId } : null })
+    const { sync, tickets, project, linear } = await setup({ assigned: () => [{ ...issue('WM-11'), parent: parent('WM-10', 'u-joel') }, { ...issue('WM-21'), parent: parent('WM-20', 'u-sam') }, issue('WM-30')] })
+    expect((await sync.syncProject(project)).imported).toEqual(['WM-11', 'WM-21', 'WM-30'])
+    expect(tickets.findByKey(project.id, 'WM-11')?.linear.parent).toEqual({ id: 'id-WM-10', key: 'WM-10', title: 'Feature WM-10', url: 'https://linear.app/wm/issue/WM-10', mine: true })
+    expect(tickets.findByKey(project.id, 'WM-21')?.linear.parent).toMatchObject({ key: 'WM-20', mine: false })
+    expect(tickets.findByKey(project.id, 'WM-30')?.linear.parent).toBeNull()
+    expect(tickets.findByKey(project.id, 'WM-20')).toBeNull()
+    expect(JSON.parse(linear.calls.find((call) => call.body.includes('issues(filter: $filter'))?.body ?? '{}').query).toContain('parent { id identifier title url assignee { id } }')
   })
 
   it('removes a Backlog ticket assigned away, and flags one already being worked on', async () => {
@@ -250,7 +283,7 @@ describe('Linear hooks', () => {
     await hooks.specApproved?.(ticket, '# Spec\n', project)
     await hooks.buildLogReady?.(ticket, '# Build log\n', project)
     expect(sent().filter((call) => call.query.includes('documentCreate')).map((call) => call.variables.input)).toEqual([
-      { issueId: 'id-WM-5', title: 'Approved plan', content: '# Plan' },
+      { issueId: 'id-WM-5', title: 'Plan – WM-5', content: '# Plan' },
       { issueId: 'id-WM-5', title: 'Approved spec', content: '# Spec' },
       { issueId: 'id-WM-5', title: 'Build log', content: '# Build log\n' }
     ])
@@ -258,7 +291,8 @@ describe('Linear hooks', () => {
     documents = [{ id: 'doc-1', title: 'Notes' }, { id: 'doc-2', title: 'Approved plan' }]
     const before = sent().length
     await hooks.planApproved?.(ticket, '# Plan B', project)
-    expect(sent().slice(before).at(-1)).toMatchObject({ query: expect.stringContaining('documentUpdate'), variables: { id: 'doc-2', input: { content: '# Plan B' } } })
+    // A plan saved as "Approved plan" before plans were titled by key is renamed, not duplicated.
+    expect(sent().slice(before).at(-1)).toMatchObject({ query: expect.stringContaining('documentUpdate'), variables: { id: 'doc-2', input: { content: '# Plan B', title: 'Plan – WM-5' } } })
 
     const off = projects.update(project.id, { linear: { ...project.linear, push: { planComment: false, planDescription: false, planDocument: false, specDocument: false, prLinks: false, buildLog: false } } })
     const count = linear.calls.length
@@ -266,6 +300,20 @@ describe('Linear hooks', () => {
     await hooks.specApproved?.(ticket, '# Spec C', off)
     await hooks.buildLogReady?.(ticket, '# Build log', off)
     expect(linear.calls.length).toBe(count)
+  })
+
+  it("saves a sub-issue's plan on its parent, whoever the parent belongs to, and links it from the sub-issue", async () => {
+    const db = openDatabase(':memory:')
+    const linear = fakeLinear()
+    const auth = new LinearAuth(db, PLAIN_CODEC, linear.fetchImpl)
+    await auth.useApiKey('lin_api_abc')
+    const projects = new ProjectStore(db)
+    const project = projects.update(projects.create('Oathbound').id, { linear: { teamId: 't', push: { planComment: false, planDescription: false, prLinks: false } } })
+    const ticket = new TicketStore(db).create({ projectId: project.id, key: 'OATH-42', title: 'Invite link', description: '', linearId: 'id-OATH-42', linear: { parent: { id: 'id-OATH-40', key: 'OATH-40', title: 'Guild invites', url: 'https://linear.app/x/OATH-40', mine: false } } })
+    await new LinearSource(auth).hooks.planApproved?.(ticket, '# Plan\n', project)
+    const sent = linear.calls.map((call) => JSON.parse(call.body) as { query: string; variables: Record<string, unknown> })
+    expect(sent.find((call) => call.query.includes('documentCreate'))?.variables.input).toEqual({ issueId: 'id-OATH-40', title: 'Plan – OATH-42', content: '# Plan' })
+    expect(sent.find((call) => call.query.includes('attachmentLinkURL'))?.variables).toEqual({ issueId: 'id-OATH-42', url: 'https://linear.app/wm/document/Plan – OATH-42', title: 'Plan – OATH-42' })
   })
 })
 

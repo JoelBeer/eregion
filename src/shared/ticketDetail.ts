@@ -4,6 +4,7 @@ import type { StageConfig } from './pipeline'
 import type { Progress } from './progress'
 import type { ParsedChecks, Proof } from './proof'
 import type { QuestionCard } from './questions'
+import type { ParsedSlices } from './slices'
 import type { RunSummary } from './runs'
 import type { TicketCard } from './tickets'
 
@@ -18,6 +19,8 @@ export interface TicketDetail {
 export interface TicketOutputs {
   dir: string
   plan: { markdown: string; parsed: ParsedPlan; blockers: string[]; /** What stops it closing as no change needed. */ noChangeBlockers: string[] } | null
+  /** The planner's proposed split into sub-issues (slices.json), for a ticket that can be split. */
+  slices: ParsedSlices | null
   /** The planner's questions as cards, from questions.json. Null when there's no file, or it can't be used: the questions then show as plain text. */
   questions: QuestionCard[] | null
   /** The current stage's steps, as its agent keeps them in progress.json. Null when it keeps none. */

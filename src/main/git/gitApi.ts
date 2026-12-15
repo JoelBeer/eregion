@@ -1,4 +1,5 @@
 import type { EregionApi } from '@shared/api'
+import { ticketBase } from '@shared/subIssues'
 import { parseGitSubject, type ComparePr, type GitCompare, type GitRefs, type RepoFamily, type TicketGitCommit, type TicketGitRepo } from '@shared/git'
 import type { Project, Repo } from '@shared/model'
 import { defaultReleaseFamily, type SeenFamily } from '@shared/tags'
@@ -372,8 +373,8 @@ export function createGitApi(deps: GitDeps): GitApi {
         if (!ticket.affectedRepos.includes(repo.name)) continue
         const where: Place = { project, repo, runner: deps.runnerFor(repo.runtime, project), path: repo.path }
         const { runner, path } = where
-        const remoteBase = `origin/${repo.defaultBranch}`
-        const base = (await runner.exec(['git', 'rev-parse', '--verify', '--quiet', `refs/remotes/${remoteBase}`], { cwd: path })).code === 0 ? remoteBase : repo.defaultBranch
+        const remoteBase = `origin/${ticketBase(ticket, repo)}`
+        const base = (await runner.exec(['git', 'rev-parse', '--verify', '--quiet', `refs/remotes/${remoteBase}`], { cwd: path })).code === 0 ? remoteBase : ticketBase(ticket, repo)
         const entry: TicketGitRepo = { repo: repo.name, repoId: repo.id, base, branch: ticket.branch ?? '', error: null, branchPoint: null, since: null, baseAhead: 0, commits: [] }
         try {
           if (!ticket.branch || (await runner.exec(['git', 'rev-parse', '--verify', '--quiet', `refs/heads/${ticket.branch}`], { cwd: path })).code !== 0) {

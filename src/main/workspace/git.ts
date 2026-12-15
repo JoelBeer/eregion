@@ -241,3 +241,27 @@ export async function generatedByAttributes(runner: Runner, path: string, files:
   }
   return generated
 }
+
+/**
+ * The branch a sub-issue's ticket branch starts from: its parent's feature branch when that is on origin, or
+ * when the parent is yours, in which case Eregion first creates it on origin from the default branch. A parent
+ * that isn't yours and has no branch yet gives the default branch: Eregion never makes a branch for someone else.
+ * Without an origin, local branches stand in for origin's.
+ */
+export async function parentBase(runner: Runner, mainPath: string, options: { parentBranch: string; defaultBranch: string; create: boolean }): Promise<{ branch: string; created: boolean }> {
+  const { parentBranch, defaultBranch, create } = options
+  if (await hasOrigin(runner, mainPath)) {
+    const listed = await runner.exec(['git', 'ls-remote', '--exit-code', '--heads', 'origin', `refs/heads/${parentBranch}`], { cwd: mainPath, timeoutMs: 60_000 })
+    if (listed.code === 0) return { branch: parentBranch, created: false }
+    // 2 is ls-remote's "no such branch"; anything else (offline, no access) isn't an answer.
+    if (listed.code !== 2) throw new GitError(`Couldn't check origin for the parent's branch ${parentBranch}: ${(listed.stderr || listed.stdout).trim()}`)
+    if (!create) return { branch: defaultBranch, created: false }
+    const { ref } = await baseRef(runner, mainPath, defaultBranch)
+    await gitIn(runner, mainPath, ['push', 'origin', `${ref}:refs/heads/${parentBranch}`])
+    return { branch: parentBranch, created: true }
+  }
+  if (await branchExists(runner, mainPath, parentBranch)) return { branch: parentBranch, created: false }
+  if (!create) return { branch: defaultBranch, created: false }
+  await gitIn(runner, mainPath, ['branch', parentBranch, defaultBranch])
+  return { branch: parentBranch, created: true }
+}

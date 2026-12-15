@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { NativeRunner } from '../runner/native'
 import { git, makeRepo } from '../testing/git'
-import { blobsAt, branchDiff, ensureWorktree, fileAt, generatedByAttributes, GitError, mergeBase, physicalPath, pushBranch, removeWorktree, syncWithOrigin } from './git'
+import { blobsAt, branchDiff, ensureWorktree, fileAt, generatedByAttributes, GitError, mergeBase, parentBase, physicalPath, pushBranch, removeWorktree, syncWithOrigin } from './git'
 
 const runner = new NativeRunner()
 
@@ -15,6 +15,29 @@ async function commit(cwd: string, file: string, content: string, message: strin
   git(cwd, 'add', '-A')
   git(cwd, 'commit', '-m', message)
 }
+
+describe.skipIf(process.platform === 'win32')('parentBase', () => {
+  const options = { parentBranch: 'oath-40-guild-invites', defaultBranch: 'main' }
+
+  it("uses the parent's branch when it is on origin, whoever made it", async () => {
+    const { clone, origin } = await makeRepo({ 'a.txt': 'one\n' })
+    git(clone, 'push', 'origin', 'main:refs/heads/oath-40-guild-invites')
+    expect(await parentBase(runner, clone, { ...options, create: false })).toEqual({ branch: 'oath-40-guild-invites', created: false })
+    expect(git(origin, 'branch', '--list')).toContain('oath-40-guild-invites')
+  })
+
+  it("creates the branch on origin from the default branch when the parent is yours", async () => {
+    const { clone, origin } = await makeRepo({ 'a.txt': 'one\n' })
+    expect(await parentBase(runner, clone, { ...options, create: true })).toEqual({ branch: 'oath-40-guild-invites', created: true })
+    expect(git(origin, 'rev-parse', 'oath-40-guild-invites')).toBe(git(origin, 'rev-parse', 'main'))
+  })
+
+  it("falls back to the default branch, making nothing, when someone else's parent has no branch", async () => {
+    const { clone, origin } = await makeRepo({ 'a.txt': 'one\n' })
+    expect(await parentBase(runner, clone, { ...options, create: false })).toEqual({ branch: 'main', created: false })
+    expect(git(origin, 'branch', '--list')).not.toContain('oath-40-guild-invites')
+  })
+})
 
 describe.skipIf(process.platform === 'win32')('syncWithOrigin', () => {
   // `clone` is Eregion's worktree on the ticket branch; `other` is whoever else pushes to it, like CI's linter.

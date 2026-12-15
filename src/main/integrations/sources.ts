@@ -1,4 +1,5 @@
-import type { Project } from '@shared/model'
+import { DEFAULT_LINEAR_PUSH, type Project } from '@shared/model'
+import type { Slice } from '@shared/slices'
 import type { StageConfig } from '@shared/pipeline'
 import { sourceOf, SOURCE_NAMES, type TicketSourceKind } from '@shared/sources'
 import type { LinearData, Ticket } from '@shared/tickets'
@@ -40,8 +41,12 @@ export interface TicketSource {
   byKey(project: Project, key: string): Promise<SourceIssue>
   /** Whether the issue is still assigned to whoever this project imports for. */
   wanted(project: Project, issue: SourceIssue): boolean
-  /** A new issue in the tracker, assigned to you, for New ticket in a linked project. */
-  create?(project: Project, input: { title: string; description: string }): Promise<SourceIssue>
+  /** A new issue in the tracker, assigned to you, for New ticket in a linked project; a sub-issue when given a parent. */
+  create?(project: Project, input: { title: string; description: string; parentId?: string }): Promise<SourceIssue>
+  /** The keys of a parent's sub-issues not finished yet, for trackers with sub-issues. */
+  unfinishedChildren?(project: Project, parentId: string): Promise<string[]>
+  /** Saves a slice's plan as "Plan – <key>" on its parent and links it from the sub-issue. */
+  saveSlicePlan?(project: Project, subIssue: { id: string; key: string }, parentId: string, markdown: string): Promise<void>
   /** Pipeline hooks: status as the ticket moves, the approved plan, PR links, the build log. */
   hooks: Pick<Integrations, 'stageEntered' | 'ticketDone' | 'closedNoChange' | 'planApproved' | 'specApproved' | 'prsOpened' | 'buildLogReady'>
 }
@@ -246,6 +251,33 @@ export class IssueSync {
     return this.tickets.get(ticket.id)
   }
 
+  /**
+   * An approved split: each slice becomes a sub-issue of the ticket's issue, assigned to you, with its part of the
+   * plan in its description (so its own Plan starts from it) and, when the project saves plans as documents, as
+   * "Plan – <key>" on the parent. Each is imported under the parent. Returns their keys.
+   */
+  async split(ticket: Ticket, slices: Slice[], project: Project): Promise<string[]> {
+    const source = this.requireSource(project)
+    if (!source.create || !fromSource(ticket, source.kind) || !ticket.linearId) throw new Error(`${ticket.key} can't be split into sub-issues in ${SOURCE_NAMES[source.kind]}`)
+    const savesPlans = { ...DEFAULT_LINEAR_PUSH, ...project.linear.push }.planDocument !== false
+    const keys: string[] = []
+    for (const slice of slices) {
+      const description = [slice.description, `## Plan\n\n${slice.plan}`].filter(Boolean).join('\n\n')
+      const issue = await source.create(project, { title: slice.title, description, parentId: ticket.linearId })
+      keys.push(issue.key)
+      if (savesPlans) {
+        try {
+          await source.saveSlicePlan?.(project, { id: issue.id, key: issue.key }, ticket.linearId, slice.plan)
+        } catch (error) {
+          this.tickets.log(ticket.id, 'warning', `Couldn't save ${issue.key}'s plan document: ${(error as Error).message}`)
+        }
+      }
+      const imported = await this.importByKey(project, issue.key)
+      this.tickets.log(imported.id, 'source', `Created in ${SOURCE_NAMES[source.kind]} as a slice of ${ticket.key}`)
+    }
+    return keys
+  }
+
   /** New ticket in a linked project: a new issue in the tracker, assigned to you, imported straight away. */
   async create(project: Project, title: string, description: string): Promise<Ticket | null> {
     const source = this.source(project)
@@ -275,6 +307,7 @@ export function sourceIntegrations(sync: IssueSync, notify: (title: string, body
     specApproved: hook('specApproved') as Integrations['specApproved'],
     prsOpened: hook('prsOpened') as Integrations['prsOpened'],
     buildLogReady: hook('buildLogReady') as Integrations['buildLogReady'],
+    splitTicket: (ticket, slices, project) => sync.split(ticket, slices, project),
     notify
   }
 }

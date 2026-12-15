@@ -452,5 +452,10 @@ export const migrations: string[] = [
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     UNIQUE (walkthrough_id, request_id)
   );
+  `,
+  // Sub-issues: the branch each repo's ticket branch starts from and merges into, by repo name, chosen when
+  // the worktree is first made (a parent's feature branch). A repo not listed uses its default branch.
+  `
+  ALTER TABLE tickets ADD COLUMN base_branches TEXT NOT NULL DEFAULT '{}';
   `
 ]

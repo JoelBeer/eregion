@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactElement } from 'react'
 import type { StageConfig } from '@shared/pipeline'
 import type { CrewMember } from '@shared/runs'
-import { byPriority, type TicketCard } from '@shared/tickets'
+import { groupByParent, parentMatches, slicesDone } from '@shared/subIssues'
+import { byPriority, type TicketCard, type TicketParent } from '@shared/tickets'
 import { BoardCard } from '../components/BoardCard'
 import { CrewAvatar } from '../components/RobotAvatar'
 import { useAction, useQuery } from '../hooks'
@@ -9,6 +10,29 @@ import { navigate } from '../router'
 import { useQuiet } from '../quiet'
 import type { Project } from '@shared/model'
 import { timeAgo } from './settings/IntegrationsSettings'
+
+/** Sub-issues of one parent in a column, under the parent's key and title, which opens it in Linear. */
+function ParentGroupView({ parent, slicesDone, children }: { parent: TicketParent; slicesDone: boolean; children: ReactElement[] }): ReactElement {
+  return (
+    <div role="group" aria-label={`Sub-issues of ${parent.key}`} style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingLeft: 10, borderLeft: '2px solid var(--border-300)' }}>
+      <a
+        href={parent.url}
+        onClick={(event) => (event.preventDefault(), void window.eregion.openExternal(parent.url))}
+        title={parent.mine ? `Open ${parent.key} in Linear` : `Open ${parent.key} in Linear. It isn't assigned to you, so it's here for context.`}
+        className="muted"
+        style={{ fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+      >
+        {parent.key} · {parent.title}
+      </a>
+      {slicesDone && (
+        <span className="muted" style={{ fontSize: 12 }}>
+          {parent.mine ? 'All your slices are done.' : `Your slices are done. The pull request to main is up to ${parent.key}'s owner.`}
+        </span>
+      )}
+      {children}
+    </div>
+  )
+}
 
 export function useCrew(): CrewMember[] {
   return useQuery(() => window.eregion.listCrew(), [], (event) => event.type === 'crew-changed').data ?? []
@@ -147,7 +171,7 @@ export function Board({ projectId }: { projectId: number }): ReactElement {
   if (!project.data || !pipeline.data || !cards) return <main style={{ padding: 28 }} className="muted">Loading…</main>
 
   const query = search.trim().toLowerCase()
-  const visible = cards.filter((card) => !query || card.ticket.key.toLowerCase().includes(query) || card.ticket.title.toLowerCase().includes(query))
+  const visible = cards.filter((card) => !query || card.ticket.key.toLowerCase().includes(query) || card.ticket.title.toLowerCase().includes(query) || parentMatches(card.ticket.linear.parent, query))
   const stages = pipeline.data.stages.filter((stage) => stage.enabled)
   const columns: { id: string; name: string; stage: StageConfig | null }[] = [{ id: 'backlog', name: 'Backlog', stage: null }, ...stages.map((stage) => ({ id: stage.id, name: stage.name, stage })), { id: 'done', name: 'Done', stage: null }]
   const crewFor = (stage: StageConfig | null): CrewMember | undefined => (stage ? (crew.find((member) => member.id === stage.crewId) ?? crew.find((member) => member.role === stage.crewRole) ?? crew[0]) : undefined)
@@ -194,9 +218,17 @@ export function Board({ projectId }: { projectId: number }): ReactElement {
                   </span>
                 </div>
                 <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12, padding: '4px 4px 12px' }}>
-                  {columnCards.map((card) => (
-                    <BoardCard key={card.ticket.id} card={card} crew={crew.find((item) => item.id === card.crewId)} />
-                  ))}
+                  {groupByParent(columnCards, (card) => card.ticket.linear.parent).map((group) =>
+                    group.parent ? (
+                      <ParentGroupView key={`parent-${group.parent.id}`} parent={group.parent} slicesDone={slicesDone(cards, group.parent.id)}>
+                        {group.items.map((card) => (
+                          <BoardCard key={card.ticket.id} card={card} crew={crew.find((item) => item.id === card.crewId)} />
+                        ))}
+                      </ParentGroupView>
+                    ) : (
+                      group.items.map((card) => <BoardCard key={card.ticket.id} card={card} crew={crew.find((item) => item.id === card.crewId)} />)
+                    )
+                  )}
                   {columnCards.length === 0 && column.id === 'backlog' && (
                     <div style={{ border: '1px dashed var(--border-300)', borderRadius: 12, padding: 14, fontSize: 13 }} className="muted">
                       No tickets waiting. Add one with New ticket.

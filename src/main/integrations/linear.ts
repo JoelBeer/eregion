@@ -15,6 +15,7 @@ const ISSUE_FIELDS = `
   assignee { id name }
   labels { nodes { name } }
   comments(first: 50) { nodes { body createdAt user { name } } }
+  parent { id identifier title url assignee { id } }
 `
 
 interface RawIssue {
@@ -31,6 +32,7 @@ interface RawIssue {
   assignee: { id: string; name: string } | null
   labels: { nodes: { name: string }[] }
   comments: { nodes: { body: string; createdAt: string; user: { name: string } | null }[] }
+  parent?: { id: string; identifier: string; title: string; url: string; assignee: { id: string } | null } | null
 }
 
 function toIssue(raw: RawIssue): LinearIssue {
@@ -49,7 +51,8 @@ function toIssue(raw: RawIssue): LinearIssue {
     labels: raw.labels.nodes.map((label) => label.name),
     comments: raw.comments.nodes
       .map((comment) => ({ author: comment.user?.name ?? 'Linear', body: comment.body, createdAt: comment.createdAt }))
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+    parent: raw.parent ? { id: raw.parent.id, identifier: raw.parent.identifier, title: raw.parent.title, url: raw.parent.url, assigneeId: raw.parent.assignee?.id ?? null } : null
   }
 }
 
@@ -130,7 +133,13 @@ export class LinearClient {
     return toIssue(data.issue)
   }
 
-  async createIssue(input: { teamId: string; title: string; description: string; assigneeId?: string }): Promise<LinearIssue> {
+  /** The keys of a parent's sub-issues that aren't finished or cancelled yet, whoever they're assigned to. */
+  async unfinishedChildren(parentId: string): Promise<string[]> {
+    const data = await this.request<{ issue: { children: { nodes: { identifier: string; state: { type: string } }[] } } }>('query($id: String!) { issue(id: $id) { children(first: 100) { nodes { identifier state { type } } } } }', { id: parentId })
+    return data.issue.children.nodes.filter((child) => !['completed', 'canceled', 'duplicate'].includes(child.state.type)).map((child) => child.identifier)
+  }
+
+  async createIssue(input: { teamId: string; title: string; description: string; assigneeId?: string; parentId?: string }): Promise<LinearIssue> {
     const data = await this.request<{ issueCreate: { success: boolean; issue: RawIssue } }>(
       `mutation($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { ${ISSUE_FIELDS} } } }`,
       { input }
@@ -151,14 +160,18 @@ export class LinearClient {
    * Writes a markdown document under the issue's Resources: updates the one with this title if the issue
    * has it already, so approving a plan again or reopening PRs doesn't add a second copy.
    */
-  async saveIssueDocument(issueId: string, title: string, content: string): Promise<void> {
-    const data = await this.request<{ issue: { documents: { nodes: { id: string; title: string }[] } } }>('query($id: String!) { issue(id: $id) { documents(first: 50) { nodes { id title } } } }', { id: issueId })
-    const existing = data.issue.documents.nodes.find((document) => document.title === title)
+  async saveIssueDocument(issueId: string, title: string, content: string, options: { formerTitles?: string[] } = {}): Promise<{ url: string | null }> {
+    const data = await this.request<{ issue: { documents: { nodes: { id: string; title: string; url?: string }[] } } }>('query($id: String!) { issue(id: $id) { documents(first: 50) { nodes { id title url } } } }', { id: issueId })
+    const nodes = data.issue.documents.nodes
+    // A document saved under an older title (such as "Approved plan") is renamed rather than left beside a new one.
+    const existing = nodes.find((document) => document.title === title) ?? nodes.find((document) => options.formerTitles?.includes(document.title))
     if (existing) {
-      await this.request('mutation($id: String!, $input: DocumentUpdateInput!) { documentUpdate(id: $id, input: $input) { success } }', { id: existing.id, input: { content } })
-      return
+      const input = existing.title === title ? { content } : { content, title }
+      await this.request('mutation($id: String!, $input: DocumentUpdateInput!) { documentUpdate(id: $id, input: $input) { success } }', { id: existing.id, input })
+      return { url: existing.url ?? null }
     }
-    await this.request('mutation($input: DocumentCreateInput!) { documentCreate(input: $input) { success } }', { input: { issueId, title, content } })
+    const created = await this.request<{ documentCreate: { success: boolean; document?: { url?: string } | null } }>('mutation($input: DocumentCreateInput!) { documentCreate(input: $input) { success document { url } } }', { input: { issueId, title, content } })
+    return { url: created.documentCreate?.document?.url ?? null }
   }
 
   async attachLink(issueId: string, url: string, title: string): Promise<void> {

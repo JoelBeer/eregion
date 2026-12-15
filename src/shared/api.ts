@@ -292,6 +292,11 @@ export interface EregionApi {
    * with nothing built. `pick` is the option chosen on a question card that ends the ticket this way.
    */
   closeNoChange(ticketId: number, pick?: { questionId: string; optionId: string }): Promise<void>
+  /**
+   * Splits a ticket in Plan into the sub-issues the planner proposed (slices.json): each is created in Linear under
+   * this issue, assigned to you, with its part of the plan, and imported. The ticket is then Done as split.
+   */
+  splitPlan(ticketId: number): Promise<void>
   /** One piece of a ticket's proof (a saved response, a video or a screenshot), by its path under the outputs folder. */
   getProofFile(ticketId: number, path: string): Promise<EvidenceFile>
   approveReview(ticketId: number): Promise<void>
@@ -578,6 +583,7 @@ export const API_METHODS = [
   'approvePlan',
   'answerQuestions',
   'closeNoChange',
+  'splitPlan',
   'getProofFile',
   'approveReview',
   'approveStage',

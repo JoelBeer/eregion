@@ -1,4 +1,5 @@
 import type { PrStore } from './pipeline/prs'
+import { ticketBase } from '@shared/subIssues'
 import type { EregionApi } from '@shared/api'
 import { ticketCard } from '@shared/cards'
 import { noChangeBlockers, parseBuildNotes, parseFixes, parsePlan, parseReview, parseSpec } from '@shared/outputs'
@@ -34,6 +35,7 @@ export type TicketsApi = Pick<
   | 'approvePlan'
   | 'answerQuestions'
   | 'closeNoChange'
+  | 'splitPlan'
   | 'getProofFile'
   | 'approveReview'
   | 'approveStage'
@@ -102,7 +104,7 @@ export async function ticketDiffTargets(deps: Pick<TicketsApiDeps, 'projects' | 
     if (!ticket.affectedRepos.includes(repo.name)) continue
     const state = environment?.repos.find((item) => item.repoId === repo.id)
     const path = state?.path ?? (await deps.workspaces.worktreePath(project, repo, ticket.key))
-    result.push({ repo: repo.name, repoId: repo.id, mainPath: repo.path, runner, path, base: `origin/${repo.defaultBranch}`, branch: ticket.branch })
+    result.push({ repo: repo.name, repoId: repo.id, mainPath: repo.path, runner, path, base: `origin/${ticketBase(ticket, repo)}`, branch: ticket.branch })
   }
   return result
 }
@@ -198,6 +200,7 @@ export function createTicketsApi(deps: TicketsApiDeps): TicketsApi {
       buildLog,
       dir,
       plan: plan && planText !== null ? { markdown: planText, parsed: plan, blockers: await engine.approvalBlockers(ticket, plan), noChangeBlockers: noChangeBlockers(plan) } : null,
+      slices: await engine.proposedSlices(ticket),
       progress: parseProgress(progressText),
       checks: checksText === null ? null : { markdown: checksText, parsed: parseChecks(checksText, spec ? spec.behaviours.map((behaviour) => behaviour.id) : null) },
       proof: proofText === null ? null : { text: proofText, ...parseProof(proofText, checksText === null ? [] : parseChecks(checksText).checks) },
@@ -269,6 +272,7 @@ export function createTicketsApi(deps: TicketsApiDeps): TicketsApi {
     approvePlan: (ticketId) => engine.approvePlan(ticketId),
     answerQuestions: (ticketId, answers) => engine.answerQuestions(ticketId, answers),
     closeNoChange: (ticketId, pick) => engine.closeNoChange(ticketId, pick),
+    splitPlan: (ticketId) => engine.splitPlan(ticketId),
     getProofFile: async (ticketId, path): Promise<EvidenceFile> => {
       const ticket = tickets.get(ticketId)
       const clean = path.replace(/\\/g, '/')
@@ -328,7 +332,7 @@ export function createTicketsApi(deps: TicketsApiDeps): TicketsApi {
       if (!repo) throw new Error(`No repo called ${repoName}`)
       const path = workspaces.get(`ticket:${ticketId}`)?.repos.find((item) => item.repoId === repo.id)?.path ?? (await workspaces.worktreePath(project, repo, ticket.key))
       const runner = engine.runner(project)
-      const files = options.changed ? await filesToReview(runner, path, `origin/${repo.defaultBranch}`) : (options.files ?? [])
+      const files = options.changed ? await filesToReview(runner, path, `origin/${ticketBase(ticket, repo)}`) : (options.files ?? [])
       const opened = await deps.editors.open(runner, path, files)
       return { opened, total: files.length }
     },

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactElement, type ReactNode } from '
 import type { StageConfig } from '@shared/pipeline'
 import type { CrewMember } from '@shared/runs'
 import { docSections, type DocSection } from '@shared/skim'
+import type { ParsedSlices } from '@shared/slices'
 import type { TicketOutputs } from '@shared/ticketDetail'
 import type { Ticket } from '@shared/tickets'
 import { DictatedInput } from '../../components/DictatedInput'
@@ -11,6 +12,54 @@ import { useAction } from '../../hooks'
 import { QuestionCards } from './QuestionCards'
 
 type StepId = 'questions' | 'plan' | 'spec' | 'checks' | 'accept'
+
+/**
+ * The planner's proposed split of a large feature into sub-issues. Splitting creates them in Linear under this
+ * issue, each with its part of the plan, and imports them; nothing is created until you choose it.
+ */
+function SplitProposal({ ticketId, slices, plannerName, waiting }: { ticketId: number; slices: ParsedSlices; plannerName: string; waiting: boolean }): ReactElement {
+  const split = useAction(() => window.eregion.splitPlan(ticketId))
+  return (
+    <section className="panel" aria-label="Split into sub-issues" style={{ border: slices.recommended ? '2px solid var(--primary-600)' : '1px solid var(--border-300)', gap: 14 }}>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <h2 style={{ fontSize: 17 }}>Split into {slices.slices.length} sub-issues</h2>
+        {slices.recommended && <Chip tone="info">{plannerName} recommends this</Chip>}
+      </div>
+      <ol style={{ margin: 0, paddingLeft: 20, display: 'flex', flexDirection: 'column', gap: 8, fontSize: 14 }}>
+        {slices.slices.map((slice, index) => (
+          <li key={index}>
+            <details>
+              <summary>
+                <span style={{ fontWeight: 500 }}>{slice.title || 'No title'}</span>
+                {slice.description && <span className="muted"> · {slice.description}</span>}
+              </summary>
+              <div className="er-plan-read" style={{ paddingTop: 8 }}>
+                <Markdown source={slice.plan || 'No plan for this slice.'} />
+              </div>
+            </details>
+          </li>
+        ))}
+      </ol>
+      {slices.problems.length > 0 ? (
+        <ul className="error-text" style={{ margin: 0, paddingLeft: 18 }}>
+          {slices.problems.map((problem) => (
+            <li key={problem}>{problem}</li>
+          ))}
+        </ul>
+      ) : (
+        <span className="muted" style={{ fontSize: 13 }}>
+          Splitting creates each slice in Linear as a sub-issue of this one, assigned to you, with its part of the plan. They come into the Backlog under this issue, and this ticket moves to Done. Or accept the plan below to build it as one ticket.
+        </span>
+      )}
+      <div>
+        <button type="button" className={slices.recommended ? 'er-btn er-btn-primary' : 'er-btn'} disabled={!waiting || slices.problems.length > 0 || split.pending} onClick={() => void split.run()}>
+          {split.pending ? 'Creating sub-issues…' : `Split into ${slices.slices.length} sub-issues`}
+        </button>
+      </div>
+      {split.error && <span className="error-text">{split.error}</span>}
+    </section>
+  )
+}
 
 /**
  * Says what needs changing in the section you're reading, typed or dictated. It goes to the planner as a message
@@ -325,8 +374,10 @@ export function PlanFlow({
         </section>
       )}
 
+      {current === 'accept' && plan && !noChange && outputs?.slices && <SplitProposal ticketId={ticket.id} slices={outputs.slices} plannerName={plannerName} waiting={waiting && plan.blockers.length === 0} />}
+
       {current === 'accept' && plan && !noChange && (
-        <section className="panel" aria-label="Accept" style={{ border: '2px solid var(--primary-600)', gap: 14 }}>
+        <section className="panel" aria-label="Accept" style={{ border: outputs?.slices?.recommended ? '1px solid var(--border-300)' : '2px solid var(--primary-600)', gap: 14 }}>
           <h2 style={{ fontSize: 17 }}>Accept the plan{spec && checks ? ', spec and checks' : spec ? ' and spec' : checks ? ' and checks' : ''}</h2>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 14 }}>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>

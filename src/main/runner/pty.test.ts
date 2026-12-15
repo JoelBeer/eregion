@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { IPty } from 'node-pty'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { foregroundProgram } from '@shared/terminal'
 import { NativeRunner } from './native'
 import type { Pty, PtySpawn } from './pty'
 import { terminalWslEnv, WslRunner } from './wsl'
@@ -109,7 +110,8 @@ describe.skipIf(process.platform === 'win32' || !zsh)('a real terminal', () => {
     expect(pty.process).toBe('sleep')
     pty.write('\x03')
     await new Promise((resolve) => setTimeout(resolve, 300))
-    expect(pty.process.replace(/^-/, '')).toBe('zsh')
+    // Back at the shell: the tab runs nothing of its own. node-pty may give "zsh", "-zsh" or "/bin/zsh".
+    expect(foregroundProgram(pty.process, pty.shell)).toBeNull()
     pty.write('exit 3\r')
     expect((await exit).code).toBe(3)
   }, 20_000)

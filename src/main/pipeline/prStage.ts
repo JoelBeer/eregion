@@ -1,4 +1,5 @@
 import { buildLog } from '@shared/buildLog'
+import { ticketBase } from '@shared/subIssues'
 import type { Repo } from '@shared/model'
 import { parsePrDescription, parseReview, parseReviewerNotes, parseSpec, type Review } from '@shared/outputs'
 import { ciState } from '@shared/cards'
@@ -71,7 +72,7 @@ export class PrStage {
       if (state.branch === null) continue
       const repo = project.repos.find((item) => item.id === state.repoId)
       if (!repo) continue
-      const ahead = Number((await gitIn(runner, state.path, ['rev-list', '--count', `origin/${repo.defaultBranch}..HEAD`]).catch(() => '0')).trim())
+      const ahead = Number((await gitIn(runner, state.path, ['rev-list', '--count', `origin/${ticketBase(ticket, repo)}..HEAD`]).catch(() => '0')).trim())
       if (ahead > 0) changed.push({ repo, path: state.path, branch: state.branch })
       else this.deps.tickets.log(ticket.id, 'pipeline', `${repo.name} has no commits for this ticket, so it gets no PR`)
     }
@@ -96,7 +97,7 @@ export class PrStage {
       'workspace.repos': this.engine.repoLines(project, this.engine.worktreePaths(environment), (repo) =>
         changed.some((item) => item.repo.id === repo.id) ? 'changes' : 'read-only, no changes for this ticket'
       ),
-      'base.ref': `origin/${firstAffected.defaultBranch}`,
+      'base.ref': `origin/${ticketBase(ticket, firstAffected)}`,
       'outputs.plan': (await this.engine.readOutput(ticket, 'plan.md')) ?? '',
       'outputs.build_notes': (await this.engine.readOutput(ticket, 'build-notes.md')) ?? '',
       'outputs.review': (await this.engine.readOutput(ticket, 'review.json')) ?? ''
@@ -148,7 +149,7 @@ export class PrStage {
         const existing = this.prs.forTicket(ticket.id).find((pr) => pr.repoId === item.repo.id && pr.state === 'open')
         const url = existing
           ? existing.url
-          : await this.github.createPr(runner, item.path, { base: item.repo.defaultBranch, branch: item.branch, title: description.title, body: description.body, draft })
+          : await this.github.createPr(runner, item.path, { base: ticketBase(ticket, item.repo), branch: item.branch, title: description.title, body: description.body, draft })
         if (existing) await this.github.setPrBody(runner, item.path, url, description.body)
         const info = await this.github.viewPr(runner, item.path, url)
         const saved = this.prs.save(ticket.id, item.repo.id, info, autofix)

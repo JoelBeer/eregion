@@ -25,6 +25,18 @@ export interface LinearData {
   /** Assigned to someone else in Linear after work started here. */
   reassigned?: boolean
   pulledAt?: string
+  /** The issue this one is a sub-issue of (its direct parent), shown for context. Null or absent when it has none. */
+  parent?: TicketParent | null
+}
+
+/** A sub-issue's parent in the tracker. It isn't a ticket itself unless it was imported on its own. */
+export interface TicketParent {
+  id: string
+  key: string
+  title: string
+  url: string
+  /** Assigned to the account Eregion is connected as: only then can it be planned, split or given a branch. */
+  mine: boolean
 }
 
 export type TicketStatus = 'idle' | 'running' | 'needs_you' | 'stopped' | 'done'
@@ -67,10 +79,15 @@ export interface Ticket {
   slot: number | null
   branch: string | null
   affectedRepos: string[]
+  /**
+   * By repo name, the branch the ticket branch starts from and its PR targets, when it isn't the repo's default
+   * branch: a sub-issue's parent's feature branch. Chosen when the worktree is first made. See ticketBase.
+   */
+  baseBranches: Record<string, string>
   currentRunId: number | null
   planApprovedAt: string | null
-  /** How a finished ticket ended, when it wasn't by merging: closed in Plan because nothing needed changing. */
-  outcome: 'no-change' | null
+  /** How a finished ticket ended, when it wasn't by merging: closed in Plan because nothing needed changing, or split into sub-issues. */
+  outcome: 'no-change' | 'split' | null
   createdAt: string
   updatedAt: string
 }

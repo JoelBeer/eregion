@@ -22,7 +22,9 @@ import type { RunnerFor } from '../runner/types'
 import { branchExists, changedFiles, commitAll, discardChanges, gitIn, gitOk, hasOrigin, pushBranch, syncWithOrigin } from '../workspace/git'
 import { commitRules } from '../workspace/commitRules'
 import { commitPrompt, conventionalSubject, prTitlePrompt, subjectProblems, type CommitRules } from '@shared/commits'
-import type { Workspaces } from '../workspace/workspaces'
+import type { WorkspaceOptions, WorkspaceTicket, Workspaces } from '../workspace/workspaces'
+import { parentBranchName, ticketBase } from '@shared/subIssues'
+import { canSplit, parseSlices, SLICES_FILE, SLICES_PROMPT, type Slice } from '@shared/slices'
 import type { PipelineStore, TicketPatch, TicketStore } from './stores'
 
 export interface EngineSettings {
@@ -43,6 +45,8 @@ export interface Integrations {
   ticketDone?(ticket: Ticket, project: Project): Promise<void>
   /** Closed in Plan with nothing to build: the planner's findings go to the tracker, with the status for it. */
   closedNoChange?(ticket: Ticket, findings: string, project: Project): Promise<void>
+  /** Creates the approved slices as sub-issues of the ticket's issue, each with its plan, and imports them. Their keys. */
+  splitTicket?(ticket: Ticket, slices: Slice[], project: Project): Promise<string[]>
   notify?(title: string, body: string): void
 }
 
@@ -103,6 +107,8 @@ export class PipelineEngine {
    * it another way: a send-back, a reset to Plan, a teardown, back to the Backlog. Set once the walkthroughs exist.
    */
   beforeLeave: ((ticketId: number, why: string) => Promise<void>) | null = null
+  /** Called once a ticket is done by merging: a sub-issue's parent may now be ready for main. */
+  afterDone: ((ticket: Ticket) => Promise<void>) | null = null
 
   constructor(readonly deps: EngineDeps) {
     this.runnerFor = deps.runnerFor ?? runnerForRuntimeId
@@ -243,7 +249,7 @@ export class PipelineEngine {
     const proof = await this.readOutput(ticket, PROOF_FILE)
     all['outputs.checks'] = checks ?? ''
     all['outputs.proof'] = proof ?? ''
-    const additions = [this.progressPrompt(stage), stage.kind === 'plan' ? QUESTIONS_PROMPT : null, this.specPrompt(ticket, stage, spec !== null), this.proofPrompt(ticket, stage, checks !== null, proof !== null), await this.commitMessagePrompt(ticket, stage)].filter(Boolean)
+    const additions = [this.progressPrompt(stage), stage.kind === 'plan' ? QUESTIONS_PROMPT : null, stage.kind === 'plan' && canSplit(ticket) ? SLICES_PROMPT : null, this.specPrompt(ticket, stage, spec !== null), this.proofPrompt(ticket, stage, checks !== null, proof !== null), await this.commitMessagePrompt(ticket, stage)].filter(Boolean)
     return render(composePrompt([stage.goal, ...additions].join('\n\n'), this.deps.settings.houseRules(project)), (name) => all[name] ?? '').text
   }
 
@@ -513,6 +519,11 @@ export class PipelineEngine {
     } catch (error) {
       this.deps.tickets.log(ticket.id, 'warning', `Couldn't update Linear: ${(error as Error).message}`)
     }
+    try {
+      await this.afterDone?.(done)
+    } catch (error) {
+      this.deps.tickets.log(ticket.id, 'warning', `Couldn't check the parent issue: ${(error as Error).message}`)
+    }
   }
 
   async teardown(ticket: Ticket): Promise<void> {
@@ -576,17 +587,38 @@ export class PipelineEngine {
     const existing = this.deps.workspaces.get(key)
     const sameRepos = existing?.repos.every((repo) => (repo.branch !== null) === affectedRepoIds.includes(repo.repoId))
     if (existing && existing.phase === 'ready' && sameRepos) return existing
-    const environment = await this.deps.workspaces.create(
-      key,
-      project,
-      { key: ticket.key, title: ticket.title, description: ticket.description, slot, branch: ticket.branch ?? branchName(ticket.key, ticket.title), affectedRepoIds },
-      { log: (kind, message) => this.deps.tickets.log(ticket.id, kind, message) }
-    )
+    const environment = await this.deps.workspaces.create(key, project, this.workspaceTicket(ticket, slot, affectedRepoIds), this.workspaceOptions(ticket.id))
     if (environment.phase !== 'ready') {
       this.stop(this.deps.tickets.get(ticket.id), 'setup_failed', environment.error ?? 'Setup failed')
       return null
     }
     return environment
+  }
+
+  /** What the workspace needs to set a ticket's worktrees up: its branch, and for a sub-issue its parent's branch. */
+  private workspaceTicket(ticket: Ticket, slot: number, affectedRepoIds: number[]): WorkspaceTicket {
+    const parent = ticket.linear.parent
+    return {
+      key: ticket.key,
+      title: ticket.title,
+      description: ticket.description,
+      slot,
+      branch: ticket.branch ?? branchName(ticket.key, ticket.title),
+      affectedRepoIds,
+      baseBranches: ticket.baseBranches,
+      parent: parent ? { branch: parentBranchName(parent), mine: parent.mine } : null
+    }
+  }
+
+  /** Logs with the ticket, and keeps a base other than the default branch on it once chosen. */
+  private workspaceOptions(ticketId: number): WorkspaceOptions {
+    return {
+      log: (kind, message) => this.deps.tickets.log(ticketId, kind, message),
+      onBase: (repoName, branch) => {
+        const current = this.deps.tickets.get(ticketId)
+        this.deps.tickets.update(ticketId, { baseBranches: { ...current.baseBranches, [repoName]: branch } })
+      }
+    }
   }
 
   worktreePaths(environment: Environment): Record<string, string> {
@@ -760,6 +792,44 @@ export class PipelineEngine {
     })
   }
 
+  /** The planner's proposed split, when this ticket can be split and slices.json is there. */
+  async proposedSlices(ticket: Ticket): Promise<ReturnType<typeof parseSlices> | null> {
+    if (!canSplit(ticket)) return null
+    const text = await this.readOutput(ticket, SLICES_FILE)
+    return text === null ? null : parseSlices(text)
+  }
+
+  /**
+   * Splits a ticket in Plan into the sub-issues the planner proposed: each is created in Linear under this issue,
+   * assigned to you, with its part of the plan, and imported into the Backlog. The whole plan goes to the tracker
+   * as an approved plan would, and this ticket is Done as split: its sub-issues carry the work.
+   */
+  splitPlan(ticketId: number): Promise<void> {
+    return this.serial(ticketId, async () => {
+      let ticket = this.deps.tickets.get(ticketId)
+      if (this.stage(ticket)?.kind !== 'plan') throw new Error(`${ticket.key} isn't in Plan`)
+      const proposed = await this.proposedSlices(ticket)
+      if (!proposed) throw new Error(`There's no split proposed for ${ticket.key}`)
+      if (proposed.problems.length > 0) throw new Error(proposed.problems.join('. '))
+      const split = this.deps.integrations?.splitTicket
+      if (!split) throw new Error("This project's tracker can't make sub-issues")
+      ticket = this.endRun(ticket)
+      const keys = await split(ticket, proposed.slices, this.project(ticket))
+      await this.keepHistory(ticket, SLICES_FILE, `slices-approved-${ticket.loop}.json`)
+      const markdown = await this.readOutput(ticket, 'plan.md')
+      if (markdown !== null) {
+        await this.keepHistory(ticket, 'plan.md', `plan-approved-${ticket.loop}.md`)
+        try {
+          await this.deps.integrations?.planApproved?.(ticket, markdown, this.project(ticket))
+        } catch (error) {
+          this.deps.tickets.log(ticketId, 'warning', `Couldn't post the plan to Linear: ${(error as Error).message}`)
+        }
+      }
+      await this.teardown(ticket)
+      this.update(ticketId, { stage: 'done', status: 'done', outcome: 'split', affectedRepos: [], waitingFor: null, stopReason: null, stopDetail: null, currentRunId: null }, `Split into ${keys.length} sub-issues: ${keys.join(', ')}`)
+    })
+  }
+
   private async finishNoChange(ticket: Ticket, plan: ParsedPlan): Promise<void> {
     ticket = this.endRun(ticket)
     await this.keepHistory(ticket, 'plan.md', `plan-no-change-${ticket.loop}.md`)
@@ -824,19 +894,25 @@ export class PipelineEngine {
         this.stop(ticket, 'stuck', behind)
         return
       }
-      if (access === 'changes' && this.pendingMerges.delete(ticket.id)) {
-        const merged = await this.startBaseMerge(ticket, environment)
+      // A sub-issue on its parent's branch catches up with the slices merged there at the start of each pass that
+      // changes code, never mid-run. Other tickets merge their base only when resolving conflicts.
+      const resolving = this.pendingMerges.delete(ticket.id)
+      if (access === 'changes' && (resolving || Object.keys(ticket.baseBranches).length > 0)) {
+        const merged = await this.startBaseMerge(ticket, environment, resolving ? 'resolve' : 'catch-up')
         if (typeof merged === 'string') {
           this.stop(ticket, 'stuck', merged)
           return
         }
-        this.merging.set(ticket.id, merged)
-        note = [note, mergeNote(merged)].filter(Boolean).join('\n\n')
+        // Catching up with nothing new on the parent's branch says nothing to the agent.
+        if (resolving || merged.length > 0) {
+          this.merging.set(ticket.id, merged)
+          note = [note, mergeNote(merged)].filter(Boolean).join('\n\n')
+        }
       }
       cwd = await this.deps.workspaces.ticketFolder(project, project.repos[0], ticket.key)
       repoPaths = this.worktreePaths(environment)
       repos = this.repoLines(project, repoPaths, (repo) =>
-        access === 'changes' && ticket.affectedRepos.includes(repo.name) ? 'changes' : ticket.affectedRepos.includes(repo.name) ? 'read-only' : `read-only, detached at ${repo.defaultBranch}`
+        access === 'changes' && ticket.affectedRepos.includes(repo.name) ? `changes, on a branch from ${ticketBase(ticket, repo)}` : ticket.affectedRepos.includes(repo.name) ? 'read-only' : `read-only, detached at ${repo.defaultBranch}`
       )
     } else {
       const checkout = await this.deps.workspaces.refreshPlanCheckout(project)
@@ -857,7 +933,7 @@ export class PipelineEngine {
     const firstAffected = project.repos.find((repo) => ticket.affectedRepos.includes(repo.name)) ?? project.repos[0]
     const prompt = await this.promptFor(ticket, stage, crew, {
       'workspace.repos': repos,
-      'base.ref': `origin/${firstAffected.defaultBranch}`,
+      'base.ref': `origin/${ticketBase(ticket, firstAffected)}`,
       'env.summary': this.envSummary(environment ?? undefined),
       'outputs.plan': (await this.readOutput(ticket, 'plan.md')) ?? '',
       'outputs.build_notes': (await this.readOutput(ticket, 'build-notes.md')) ?? '',
@@ -1119,8 +1195,11 @@ export class PipelineEngine {
     }
   }
 
-  /** Starts merging each changing repo's base into its worktree, without committing. A message when it can't. */
-  private async startBaseMerge(ticket: Ticket, environment: Environment): Promise<BaseMerge[] | string> {
+  /**
+   * Starts merging each changing repo's base into its worktree, without committing. A message when it can't. When
+   * only catching a sub-issue up with its parent's branch, a repo with uncommitted changes is left for the next pass.
+   */
+  private async startBaseMerge(ticket: Ticket, environment: Environment, mode: 'resolve' | 'catch-up' = 'resolve'): Promise<BaseMerge[] | string> {
     const project = this.project(ticket)
     const merges: BaseMerge[] = []
     for (const state of environment.repos) {
@@ -1128,9 +1207,13 @@ export class PipelineEngine {
       if (!repo || !ticket.affectedRepos.includes(repo.name) || !state.branch) continue
       const runner = this.runnerFor(repo.runtime, project)
       const dirty = await runner.exec(['git', 'status', '--porcelain', '--untracked-files=no'], { cwd: state.path, timeoutMs: 60_000 })
+      if (dirty.stdout.trim() && mode === 'catch-up') {
+        this.deps.tickets.log(ticket.id, 'git', `${repo.name} has uncommitted changes, so ${ticketBase(ticket, repo)} wasn't merged in this pass`)
+        continue
+      }
       if (dirty.stdout.trim()) return `${repo.name} has uncommitted changes, so the base branch can't be merged in. Commit or discard them, then resolve the conflicts again.`
-      await runner.exec(['git', 'fetch', '--no-tags', 'origin', repo.defaultBranch], { cwd: state.path, timeoutMs: 120_000 })
-      const base = `origin/${repo.defaultBranch}`
+      await runner.exec(['git', 'fetch', '--no-tags', 'origin', ticketBase(ticket, repo)], { cwd: state.path, timeoutMs: 120_000 })
+      const base = `origin/${ticketBase(ticket, repo)}`
       const behind = Number((await runner.exec(['git', 'rev-list', '--count', `HEAD..${base}`], { cwd: state.path, timeoutMs: 60_000 })).stdout.trim() || '0')
       if (behind === 0) continue
       const result = await runner.exec(['git', 'merge', '--no-ff', '--no-commit', base], { cwd: state.path, timeoutMs: 120_000 })
@@ -1241,12 +1324,7 @@ export class PipelineEngine {
       if (ticket.currentRunId !== null && this.deps.agents.liveState(ticket.currentRunId)) throw new Error('An agent is working in the worktree. Stop the run first.')
       const project = this.project(ticket)
       const affectedRepoIds = project.repos.filter((repo) => ticket.affectedRepos.includes(repo.name)).map((repo) => repo.id)
-      const environment = await this.deps.workspaces.updateFromBase(
-        this.environmentKey(ticket),
-        project,
-        { key: ticket.key, title: ticket.title, description: ticket.description, slot: ticket.slot, branch: ticket.branch ?? branchName(ticket.key, ticket.title), affectedRepoIds },
-        { log: (kind, message) => this.deps.tickets.log(ticketId, kind, message) }
-      )
+      const environment = await this.deps.workspaces.updateFromBase(this.environmentKey(ticket), project, this.workspaceTicket(ticket, ticket.slot, affectedRepoIds), this.workspaceOptions(ticketId))
       const current = this.deps.tickets.get(ticketId)
       if (environment.phase !== 'ready') {
         this.stop(current, 'setup_failed', environment.error ?? 'Setup failed')

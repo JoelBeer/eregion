@@ -50,6 +50,7 @@ import { IssueSync, sourceIntegrations } from './integrations/sources'
 import { createIntegrationsApi } from './integrationsApi'
 import { CiWatcher } from './pipeline/ciWatch'
 import { PrStage } from './pipeline/prStage'
+import { ParentPrs } from './pipeline/parentPrs'
 import { PrStore } from './pipeline/prs'
 import { validatePipeline } from '@shared/pipeline'
 import { costReport, usageSummary } from './costs'
@@ -340,6 +341,16 @@ export function createBackend(db: Db, host: Host, options: BackendOptions = {}):
   walkthroughs = walks
   engine.registerStage('interactive-review', (ticket, stage) => walks.enterStage(ticket, stage))
   engine.beforeLeave = (ticketId, why) => walks.abandon(ticketId, why)
+  const parentPrs = new ParentPrs({
+    db,
+    tickets,
+    projects,
+    github,
+    runnerFor: projectRunnerFor,
+    unfinishedChildren: async (project, parentId) => (await issueSync.source(project)?.unfinishedChildren?.(project, parentId)) ?? [],
+    notify
+  })
+  engine.afterDone = (ticket) => parentPrs.ticketDone(ticket)
   ci.walkthroughs = walks
   engine.recover()
   void prStage.moveWaitingDraftsOn().catch(() => undefined)

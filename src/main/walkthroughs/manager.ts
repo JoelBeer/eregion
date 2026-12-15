@@ -1,4 +1,5 @@
 import { findingPlacement } from '@shared/agentReview'
+import { ticketBase } from '@shared/subIssues'
 import type { Environment } from '@shared/environment'
 import type { Project, Repo } from '@shared/model'
 import { stageById, type StageConfig } from '@shared/pipeline'
@@ -405,7 +406,7 @@ export class WalkthroughManager {
       const repo = this.repoOf(project, worktree.repoId)
       const runner = this.deps.runnerFor(repo.runtime, project)
       const head = await gitIn(runner, worktree.path, ['rev-parse', 'HEAD'])
-      const start = finals[repo.name] ?? (await mergeBase(runner, worktree.path, `origin/${repo.defaultBranch}`, head).catch(() => mergeBase(runner, worktree.path, repo.defaultBranch, head)))
+      const start = finals[repo.name] ?? (await mergeBase(runner, worktree.path, `origin/${ticketBase(ticket, repo)}`, head).catch(() => mergeBase(runner, worktree.path, ticketBase(ticket, repo), head)))
       if (start !== head) {
         from[repo.name] = start
         to[repo.name] = head
