@@ -3,6 +3,7 @@ import { languageForPath } from '@shared/diffReview'
 import { DEFAULT_NAV_SETTINGS, isAbsolutePath, type NavSettings, type NavStatus, type NavTextMatch } from '@shared/nav'
 import { getSetting, setSetting, type Db } from '../db'
 import type { DiffTarget, DiffTargets } from '../diffs'
+import { blobsAt, fileAt } from '../workspace/git'
 import { installCommand, NotInstalled, type LanguageServers, type NavPlace } from './servers'
 
 export type NavApi = Pick<
@@ -58,6 +59,17 @@ function safeRelative(path: string): boolean {
   return !isAbsolutePath(path) && !path.split(/[\\/]/).includes('..')
 }
 
+/** A file as it is at a commit, read with git (the Files screen), or null when the commit doesn't have it. */
+async function readAt(target: DiffTarget, commit: string, path: string): Promise<string | null> {
+  const blob = (await blobsAt(target.runner, target.path, commit, [path])).get(path)
+  if (!blob) return null
+  if (blob.size > READ_LIMIT) throw new Error(`${path} is over 2 MB, so it isn't shown`)
+  const text = await fileAt(target.runner, target.path, commit, path)
+  if (text === null) return null
+  if (text.includes('\0')) throw new Error(`${path} is a binary file, so it isn't shown`)
+  return text
+}
+
 /**
  * Following the code in a diff's worktrees: language servers for definitions, usages, hovers and symbols; the
  * worktree's files for Go to file; and a text search for when no server can answer.
@@ -75,10 +87,18 @@ export function createNavApi(deps: { db: Db; targets: DiffTargets; servers: Lang
     return locations
   }
 
-  const target = async (subject: string, repo: string): Promise<DiffTarget> => {
+  /** A repo of the subject, whether or not a language server can follow it. */
+  const located = async (subject: string, repo: string): Promise<DiffTarget> => {
     const found = (await deps.targets(subject)).find((item) => item.repo === repo)
     if (!found) throw new Error(`${repo} isn't one of this diff's repos`)
-    if (found.navigable === false) throw new Error('Following the code needs a worktree, so it works on tickets and reviews')
+    return found
+  }
+  /** A repo a language server can follow. */
+  const target = async (subject: string, repo: string): Promise<DiffTarget> => {
+    const found = await located(subject, repo)
+    if (found.navigable === false) {
+      throw new Error(found.at ? "The language server reads your checkout, which isn't on this commit, so definitions and usages are found by text here" : 'Following the code needs a worktree, so it works on tickets and reviews')
+    }
     return found
   }
   const place = async (subject: string, repo: string): Promise<{ place: NavPlace; target: DiffTarget }> => {
@@ -180,13 +200,30 @@ export function createNavApi(deps: { db: Db; targets: DiffTargets; servers: Lang
     },
 
     navFiles: async (subject, repo) => {
-      const found = await target(subject, repo)
+      const found = await located(subject, repo)
+      if (found.at) {
+        // Every file at the commit, as git has it, whatever the checkout is on.
+        const result = await found.runner.exec(['git', 'ls-tree', '-r', '--name-only', '-z', found.at], { cwd: found.path, timeoutMs: 60_000 })
+        if (result.code !== 0) throw new Error(`git ls-tree failed: ${result.stderr.trim()}`)
+        return result.stdout.split('\0').filter(Boolean)
+      }
+      if (found.navigable === false) await target(subject, repo)
       const result = await found.runner.exec(['git', 'ls-files', '-z'], { cwd: found.path, timeoutMs: 60_000 })
       if (result.code !== 0) throw new Error(`git ls-files failed: ${result.stderr.trim()}`)
       return result.stdout.split('\0').filter(Boolean)
     },
 
     navReadFile: async (subject, repo, path) => {
+      const found = await located(subject, repo)
+      if (found.at) {
+        // The commit's own files come from git; only a language server's answer outside it (vendor/, its stubs)
+        // is read from disk, and only when the checkout is on that commit.
+        if (safeRelative(path)) {
+          const text = await readAt(found, found.at, path)
+          if (text !== null) return { text, language: languageForPath(path) }
+        }
+        if (found.navigable === false) throw new Error(`${path} isn't in this commit`)
+      }
       const { place: where } = await place(subject, repo)
       const full = readable(where, path)
       if (!full) throw new Error(`${path} isn't in this worktree`)
@@ -197,15 +234,19 @@ export function createNavApi(deps: { db: Db; targets: DiffTargets; servers: Lang
     },
 
     navTextSearch: async (subject, repo, word, mode = 'word') => {
-      const found = await target(subject, repo)
+      const found = await located(subject, repo)
+      if (!found.at && found.navigable === false) await target(subject, repo)
       const term = word.trim()
       if (!/^[\w$\\]+$/.test(term)) return []
       // 'definition' looks for where a name is declared: a function, class, interface, trait, enum or constant.
       const pattern = mode === 'definition' ? ['-E', '-e', `(function|class|interface|trait|enum|const)[[:space:]]+&?${term.replace(/^\$/, '')}([^[:alnum:]_]|$)`] : ['-w', '-F', '-e', term]
-      const result = await found.runner.exec(['git', 'grep', '-n', '--column', '-I', ...pattern, '--', '.', ...TEXT_SEARCH_SKIPS], { cwd: found.path, timeoutMs: 60_000 })
+      // At a commit (the Files screen), git greps that commit's tree and puts "<commit>:" before each path.
+      const tree = found.at ? [found.at] : []
+      const result = await found.runner.exec(['git', 'grep', '-n', '--column', '-I', ...pattern, ...tree, '--', '.', ...TEXT_SEARCH_SKIPS], { cwd: found.path, timeoutMs: 60_000 })
       // git grep exits 1 when nothing matches.
       if (result.code > 1) throw new Error(`git grep failed: ${result.stderr.trim()}`)
-      return parseGrep(result.stdout, 200, mode === 'definition' ? term.replace(/^\$/, '') : undefined)
+      const output = found.at ? result.stdout.split('\n').map((line) => (line.startsWith(`${found.at}:`) ? line.slice((found.at as string).length + 1) : line)).join('\n') : result.stdout
+      return parseGrep(output, 200, mode === 'definition' ? term.replace(/^\$/, '') : undefined)
     }
   }
 }

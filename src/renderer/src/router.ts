@@ -31,6 +31,8 @@ export type Route =
   | { name: 'review'; projectId: number; reviewId: number }
   | { name: 'git'; projectId: number; repoId: number | null }
   | { name: 'git-compare'; projectId: number; repoId: number; from: string; to: string }
+  /** The Files screen: a repo's files at a branch, tag or commit (null: your checkout's). */
+  | { name: 'files'; projectId: number; repoId: number | null; ref: string | null }
   | { name: 'crew'; view: 'list' | 'new' | 'catalogue' | 'edit'; id: number | null }
 
 export function parseRoute(hash: string): Route {
@@ -56,6 +58,11 @@ export function parseRoute(hash: string): Route {
           return { name: 'git-compare', projectId: id, repoId, from: decodeURIComponent(parts[5]), to: decodeURIComponent(parts[6]) }
         }
         return { name: 'git', projectId: id, repoId: parts[3] && Number.isInteger(repoId) ? repoId : null }
+      }
+      if (Number.isInteger(id) && parts[2] === 'files') {
+        const repoId = Number(parts[3])
+        const hasRepo = Boolean(parts[3]) && Number.isInteger(repoId)
+        return { name: 'files', projectId: id, repoId: hasRepo ? repoId : null, ref: hasRepo && parts[4] ? decodeURIComponent(parts[4]) : null }
       }
       if (Number.isInteger(id) && parts[2] === 'forge') return { name: 'forge', projectId: id, chatId: Number.isInteger(Number(parts[3])) && parts[3] ? Number(parts[3]) : null }
       if (Number.isInteger(id) && parts[2] === 'tickets' && Number.isInteger(Number(parts[3]))) {
@@ -105,6 +112,8 @@ export function href(route: Route): string {
       return `#/projects/${route.projectId}/git${route.repoId ? `/${route.repoId}` : ''}`
     case 'git-compare':
       return `#/projects/${route.projectId}/git/${route.repoId}/compare/${encodeURIComponent(route.from)}/${encodeURIComponent(route.to)}`
+    case 'files':
+      return `#/projects/${route.projectId}/files${route.repoId ? `/${route.repoId}${route.ref ? `/${encodeURIComponent(route.ref)}` : ''}` : ''}`
     case 'forge':
       return `#/projects/${route.projectId}/forge${route.chatId ? `/${route.chatId}` : ''}`
     case 'crew':

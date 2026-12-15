@@ -1,6 +1,6 @@
 import type { EregionApi } from '@shared/api'
 import { ticketBase } from '@shared/subIssues'
-import { parseGitSubject, type ComparePr, type GitCompare, type GitRefs, type RepoFamily, type TicketGitCommit, type TicketGitRepo } from '@shared/git'
+import { browseSubject, parseGitSubject, type BrowseRef, type ComparePr, type GitCompare, type GitRefs, type RepoFamily, type TicketGitCommit, type TicketGitRepo } from '@shared/git'
 import type { Project, Repo } from '@shared/model'
 import { defaultReleaseFamily, type SeenFamily } from '@shared/tags'
 import { getSetting, setSetting, type Db } from '../db'
@@ -41,6 +41,7 @@ export type GitApi = Pick<
   | 'deleteTags'
   | 'getTicketGit'
   | 'getReviewGitPlace'
+  | 'getBrowseRef'
 >
 
 export interface GitDeps {
@@ -69,15 +70,20 @@ function place(deps: Pick<GitDeps, 'projects' | 'runnerFor'>, repoId: number): P
 }
 
 /**
- * Diff targets for a commit (`commit:<repo>:<sha>`, against its first parent) or a compare
- * (`compare:<repo>:<from>..<to>`). Both read from the repo's own checkout without touching it, and can't be
- * followed through a language server, since no worktree holds those files.
+ * Diff targets for a commit (`commit:<repo>:<sha>`, against its first parent), a compare
+ * (`compare:<repo>:<from>..<to>`) or the Files screen (`browse:<repo>:<sha>`). All read from the repo's own
+ * checkout without touching it. A commit or compare can't be followed through a language server, since no worktree
+ * holds those files; a browse can, when the checkout is on that commit.
  */
 export function gitDiffTargets(deps: Pick<GitDeps, 'projects' | 'runnerFor'>): (subject: string) => Promise<DiffTarget[]> {
   return async (subject) => {
     const parsed = parseGitSubject(subject)
     if (!parsed) throw new Error(`Unknown diff subject "${subject}"`)
     const { repo, runner, path } = place(deps, parsed.repoId)
+    if (parsed.kind === 'browse') {
+      const head = (await runner.exec(['git', 'rev-parse', '--verify', '--quiet', 'HEAD'], { cwd: path })).stdout.trim()
+      return [{ repo: repo.name, repoId: repo.id, mainPath: repo.path, runner, path, base: parsed.sha, head: parsed.sha, branch: null, navigable: head === parsed.sha, at: parsed.sha }]
+    }
     // Short shas and the names as given, since the file tree shows them as "base … branch".
     if (parsed.kind === 'commit') {
       const head = await resolveCommit(runner, path, parsed.sha)
@@ -414,6 +420,22 @@ export function createGitApi(deps: GitDeps): GitApi {
         // The review's commits may not be fetched into the repo any more.
         return null
       }
+    },
+
+    getBrowseRef: async (repoId, ref) => {
+      const { runner, path } = at(repoId)
+      const [sha, checkout] = await Promise.all([resolveCommit(runner, path, ref ?? 'HEAD'), readCheckout(runner, path)])
+      const result: BrowseRef = {
+        repoId,
+        ref,
+        sha,
+        subject: browseSubject(repoId, sha),
+        navigable: checkout.head === sha,
+        checkoutBranch: checkout.branch,
+        checkoutSha: checkout.head,
+        checkoutChanged: checkout.changed
+      }
+      return result
     }
   }
 }

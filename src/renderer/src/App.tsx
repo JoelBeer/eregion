@@ -13,6 +13,7 @@ import { Home } from './screens/Home'
 import { ReviewScreen } from './screens/reviews/ReviewScreen'
 import { GitScreen } from './screens/git/GitScreen'
 import { Compare } from './screens/git/Compare'
+import { FilesScreen } from './screens/files/FilesScreen'
 import { CrewScreen } from './screens/crew/Crew'
 import { Settings } from './screens/settings/Settings'
 import { ProjectSetup } from './screens/setup/ProjectSetup'
@@ -32,7 +33,7 @@ function readCurrentProject(): number | null {
 }
 
 function projectIdOf(route: Route): number | null {
-  return route.name === 'setup' || route.name === 'board' || route.name === 'ticket' || route.name === 'costs' || route.name === 'forge' || route.name === 'reviews' || route.name === 'review' || route.name === 'git' || route.name === 'git-compare' ? route.projectId : null
+  return route.name === 'setup' || route.name === 'board' || route.name === 'ticket' || route.name === 'costs' || route.name === 'forge' || route.name === 'reviews' || route.name === 'review' || route.name === 'git' || route.name === 'git-compare' || route.name === 'files' ? route.projectId : null
 }
 
 function activeNav(route: Route): NavId | null {
@@ -55,6 +56,8 @@ function activeNav(route: Route): NavId | null {
     case 'git':
     case 'git-compare':
       return 'git'
+    case 'files':
+      return 'files'
     case 'home':
       return 'home'
     case 'forge':
@@ -142,6 +145,9 @@ export function App(): ReactElement {
       break
     case 'git-compare':
       screen = <Compare key={`${route.repoId}:${route.from}:${route.to}`} projectId={route.projectId} repoId={route.repoId} from={route.from} to={route.to} />
+      break
+    case 'files':
+      screen = <FilesScreen key={route.projectId} projectId={route.projectId} repoId={route.repoId} gitRef={route.ref} />
       break
     case 'forge':
       screen = <Forge key={route.projectId} projectId={route.projectId} chatId={route.chatId} />

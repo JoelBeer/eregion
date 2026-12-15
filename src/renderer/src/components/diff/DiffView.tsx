@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { diffGroups, groupsOrder } from '@shared/diffReview'
-import { doubleShift, isAbsolutePath, modelUri, symbolTrail, type NavStatus, type NavSymbol } from '@shared/nav'
+import { modelUri } from '@shared/nav'
 import { hunkLines, threadPlacement, type ReviewThread } from '@shared/reviews'
 import type { DiffFile, DiffFileContents, RepoDiff, ViewedState } from '@shared/ticketDetail'
 import { errorMessage } from '../../hooks'
@@ -9,8 +9,8 @@ import './diff.css'
 import { AllFiles } from './AllFiles'
 import { useResizable } from './resize'
 import type { DiffControls, Reveal } from './MonacoDiff'
-import { setNavigator } from './navigator'
-import { QuickOpen, type QuickOpenMode } from './QuickOpen'
+import { Breadcrumbs, FocusButton, NavButtons, NavStatusLine, plainKey, shownPath, useCodeNav, useFocusMode, type Place } from './codeNav'
+import { QuickOpen } from './QuickOpen'
 import type { ReviewLayer, Zone } from './reviewLayer'
 import { Composer, ThreadCard, threadActions, type ThreadsModel } from './threads'
 
@@ -78,58 +78,6 @@ function Tag({ children, tone = 'info', title }: { children: ReactNode; tone?: '
   )
 }
 
-/** A place in the code: a file of a repo, at a line. */
-interface Place {
-  repo: string
-  path: string
-  line: number
-  column: number
-}
-
-const SERVER_NAMES = { intelephense: 'Intelephense', phpactor: 'Phpactor' } as const
-const MAC = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform)
-const MOD = MAC ? '⌘' : 'Ctrl-'
-
-/** A file outside the worktree (the main checkout's vendor) is shown from vendor/ on, with where it's from. */
-function shownPath(path: string): string {
-  if (!isAbsolutePath(path)) return path
-  const vendor = path.replace(/\\/g, '/').indexOf('/vendor/')
-  return vendor >= 0 ? `${path.slice(vendor + 1)} (main checkout)` : path
-}
-
-/** The status line's words for a repo's language server. */
-function statusText(status: NavStatus): string {
-  const name = SERVER_NAMES[status.server]
-  switch (status.state) {
-    case 'off':
-      return 'Code navigation is off for this repo.'
-    case 'not-installed':
-      return `${name} isn't installed. Set up runs: ${status.install}`
-    case 'idle':
-      return `Code navigation starts when you first go to a definition (${MOD}click).`
-    case 'preparing':
-      return `Preparing the worktree: ${status.message ?? ''}`
-    case 'starting':
-      return `Starting ${name}…`
-    case 'indexing':
-      return status.percent !== null ? `${name} is indexing… ${Math.round(status.percent)}%` : `${name} is indexing…`
-    case 'ready':
-      return `${name} is ready: ${MOD}click to go to a definition, Shift-F12 for usages, Alt-F12 to peek, Shift twice to search everywhere.`
-    case 'failed':
-      return `${name} stopped: ${status.message ?? 'no reason given'}`
-  }
-}
-
-/** Whether a key press is someone typing, which the diff's shortcuts leave alone. Monaco's own input is fine. */
-function typing(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false
-  // The terminal panel takes every key itself.
-  if (target.closest('.er-terminal')) return true
-  // Monaco's own hidden input is fine; a comment box drawn inside the editor isn't.
-  if (target.classList.contains('inputarea') || target.classList.contains('ime-text-area')) return false
-  return target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)
-}
-
 /**
  * The diff of one or more repos: a file tree on the left and Monaco's diff editor on the right, inline unless
  * you switch to side by side. Keys: j / k next and previous file, n / p next and previous change, v mark viewed
@@ -157,18 +105,11 @@ export function DiffView({ subject, repos, threads, aside, asideLabel = 'Convers
   const [fileTexts, setFileTexts] = useState<Map<string, { text: string; language: string } | Error>>(new Map())
   const [reveal, setReveal] = useState<Reveal | null>(null)
   const [leftTab, setLeftTab] = useState<'changed' | 'all'>('changed')
-  const [quickOpen, setQuickOpen] = useState<QuickOpenMode | null>(null)
-  const [navStatus, setNavStatus] = useState<Map<string, NavStatus>>(new Map())
-  const [notice, setNotice] = useState<string | null>(null)
-  const [cursor, setCursor] = useState(1)
-  const cursorLine = useRef(1)
-  const history = useRef<{ places: Place[]; index: number }>({ places: [], index: -1 })
-  const [, setHistoryVersion] = useState(0)
   const repoNames = useMemo(() => repos.map((repo) => repo.repo), [repos])
   // Layout: the conversation starts hidden, the panes can be dragged wider, and focus fills the window.
   const [showAside, setShowAside] = useState(asideOpen)
-  const [focus, setFocus] = useState(false)
-  const [focusTop, setFocusTop] = useState(0)
+  const focusMode = useFocusMode()
+  const focus = focusMode.focus
   const tree = useResizable('diff.treeWidth', 300, 180, 640, 1)
   const side = useResizable('diff.asideWidth', 360, 260, 760, -1)
 
@@ -251,27 +192,17 @@ export function DiffView({ subject, repos, threads, aside, asideLabel = 'Convers
     })
   }, [])
 
-  const toggleFocus = useCallback(() => {
-    // Focus sits just below the window's own title bar, when there is one.
-    setFocusTop(document.querySelector('.er-titlebar')?.getBoundingClientRect().bottom ?? 0)
-    setFocus((value) => !value)
-  }, [])
-
+  // F, F11 and Escape (focus) are the focus mode's own.
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
-      if (event.metaKey || event.ctrlKey || event.altKey || typing(event.target)) return
-      // A conversation on the same page (an agent review's) takes the keys while the pointer is over it.
-      if (document.querySelector('.er-chat:hover')) return
+      if (!plainKey(event)) return
       const actions: Record<string, () => void> = {
         j: () => move(1),
         k: () => move(-1),
         n: () => controls.current?.goToChange('next'),
         p: () => controls.current?.goToChange('previous'),
         v: markAndNext,
-        t: toggleSideBySide,
-        f: toggleFocus,
-        F11: toggleFocus,
-        ...(focus ? { Escape: () => setFocus(false) } : {})
+        t: toggleSideBySide
       }
       const action = actions[event.key]
       if (!action) return
@@ -280,29 +211,7 @@ export function DiffView({ subject, repos, threads, aside, asideLabel = 'Convers
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [move, markAndNext, toggleSideBySide, toggleFocus, focus])
-
-  // The language servers' state, kept current by their events.
-  const loadStatus = useCallback(() => {
-    if (!navigation) return
-    Promise.all(repoNames.map(async (repo) => [repo, await window.eregion.navStatus(subject, repo)] as const)).then(
-      (result) => setNavStatus(new Map(result)),
-      () => undefined
-    )
-  }, [subject, repoNames, navigation])
-  useEffect(() => {
-    loadStatus()
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const off = window.eregion.onEvent((event) => {
-      if (event.type !== 'nav-changed') return
-      clearTimeout(timer)
-      timer = setTimeout(loadStatus, 250)
-    })
-    return () => {
-      off()
-      clearTimeout(timer)
-    }
-  }, [loadStatus])
+  }, [move, markAndNext, toggleSideBySide])
 
   /** Shows a place: a changed file as its diff, any other file read-only. */
   const show = useCallback(
@@ -314,52 +223,16 @@ export function DiffView({ subject, repos, threads, aside, asideLabel = 'Convers
     },
     [entries, select]
   )
-  const here = useRef<() => Place | null>(() => null)
-  here.current = () => {
-    if (browsing) return { ...browsing, line: cursorLine.current, column: 1 }
-    if (current) return { repo: current.repo, path: current.file.path, line: cursorLine.current, column: 1 }
-    return null
-  }
-  /** Goes to a place, remembering where you were for Back. */
-  const goTo = useCallback(
-    (place: Place) => {
-      const record = history.current
-      const places = record.places.slice(0, record.index + 1)
-      const from = here.current()
-      const last = places.at(-1)
-      if (from) {
-        if (last && last.repo === from.repo && last.path === from.path) places[places.length - 1] = from
-        else places.push(from)
-      }
-      places.push(place)
-      record.places = places.slice(-100)
-      record.index = record.places.length - 1
-      setHistoryVersion((version) => version + 1)
-      show(place)
-    },
-    [show]
-  )
-  const step = useCallback(
-    (direction: -1 | 1) => {
-      const record = history.current
-      const target = record.index + direction
-      if (target < 0 || target >= record.places.length) return
-      const from = here.current()
-      if (from && record.places[record.index]?.path === from.path) record.places[record.index] = from
-      record.index = target
-      setHistoryVersion((version) => version + 1)
-      show(record.places[target])
-    },
-    [show]
-  )
-  const statusRef = useRef(navStatus)
-  statusRef.current = navStatus
-  const goToRef = useRef(goTo)
-  goToRef.current = goTo
-  useEffect(() => {
-    setNavigator({ subject, open: (repo, path, line, column) => goToRef.current({ repo, path, line, column }), notice: setNotice, status: (repo) => statusRef.current.get(repo) })
-    return () => setNavigator(null)
-  }, [subject])
+  const shownNow = browsing ?? (current && current.file.status !== 'deleted' ? { repo: current.repo, path: current.file.path } : null)
+  const nav = useCodeNav({
+    subject,
+    repos: repoNames,
+    navigation,
+    show,
+    where: () => browsing ?? (current ? { repo: current.repo, path: current.file.path } : null),
+    shown: shownNow
+  })
+  const { goTo, onCursor } = nav
 
   // Landing on a review thread from Home, once the threads have loaded: its file at its line, with the conversation
   // shown.
@@ -381,40 +254,6 @@ export function DiffView({ subject, repos, threads, aside, asideLabel = 'Convers
     }
   }, [openThread, threads, entries, goTo, select])
 
-  // Cmd-[ and Cmd-] (Ctrl elsewhere) for back and forward, Cmd-P to go to a file, Cmd-T to search symbols. Caught
-  // before the editor sees them, since it has its own meanings for some.
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent): void => {
-      if (!(MAC ? event.metaKey : event.ctrlKey) || event.altKey || event.shiftKey) return
-      // Ctrl+P, T and [ are the shell's in the terminal panel (previous command, swap letters, Escape).
-      if (event.target instanceof HTMLElement && event.target.closest('.er-terminal')) return
-      const actions: Record<string, () => void> = navigation ? { '[': () => step(-1), ']': () => step(1), p: () => setQuickOpen('files'), t: () => setQuickOpen('symbols') } : { '[': () => step(-1), ']': () => step(1) }
-      const action = actions[event.key.toLowerCase()]
-      if (!action) return
-      event.preventDefault()
-      event.stopPropagation()
-      action()
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [step, navigation])
-
-  // Shift twice, on its own, opens Search everywhere (as in PhpStorm), from the diff or the editor but not from a
-  // box you're typing in.
-  useEffect(() => {
-    const spot = doubleShift()
-    const onKey = (event: KeyboardEvent): void => {
-      if (typing(event.target) || !navigation) return
-      if (spot({ type: event.type as 'keydown' | 'keyup', key: event.key, repeat: event.repeat }, event.timeStamp)) setQuickOpen('everywhere')
-    }
-    window.addEventListener('keydown', onKey, true)
-    window.addEventListener('keyup', onKey, true)
-    return () => {
-      window.removeEventListener('keydown', onKey, true)
-      window.removeEventListener('keyup', onKey, true)
-    }
-  }, [navigation])
-
   // An unchanged file's text, when browsing.
   const browsingKey = browsing ? fileKey(browsing.repo, browsing.path) : null
   useEffect(() => {
@@ -429,50 +268,7 @@ export function DiffView({ subject, repos, threads, aside, asideLabel = 'Convers
     }
   }, [subject, browsing, browsingKey, fileTexts])
 
-  // Breadcrumbs: the class and method around the cursor, from a server that's already running.
-  const shown = browsing ?? (current && current.file.status !== 'deleted' ? { repo: current.repo, path: current.file.path } : null)
-  const shownState = shown ? navStatus.get(shown.repo)?.state : undefined
-  const [symbols, setSymbols] = useState<NavSymbol[]>([])
-  const shownKey = shown ? fileKey(shown.repo, shown.path) : null
-  useEffect(() => {
-    setSymbols([])
-    if (!shown || !/\.php$/i.test(shown.path) || (shownState !== 'ready' && shownState !== 'indexing')) return
-    let cancelled = false
-    window.eregion.navDocumentSymbols(subject, shown.repo, shown.path).then(
-      (result) => !cancelled && setSymbols(result),
-      () => undefined
-    )
-    return () => {
-      cancelled = true
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [subject, shownKey, shownState])
-  const trail = symbolTrail(symbols, cursor)
-  const onCursor = useCallback((line: number) => {
-    cursorLine.current = line
-    setCursor(line)
-  }, [])
   const phpRepos = repos.filter((repo) => repo.files.some((file) => /\.php$/i.test(file.path)) || browsing?.repo === repo.repo)
-  const [starting, setStarting] = useState<Set<string>>(new Set())
-  const start = async (repo: string, install: boolean): Promise<void> => {
-    if (starting.has(repo)) return
-    setStarting((names) => new Set(names).add(repo))
-    try {
-      if (install) await window.eregion.navInstall(subject, repo)
-      await window.eregion.navStart(subject, repo)
-      setNotice(null)
-    } catch (error) {
-      setNotice(errorMessage(error))
-    } finally {
-      setStarting((names) => {
-        const next = new Set(names)
-        next.delete(repo)
-        return next
-      })
-    }
-    loadStatus()
-  }
-
   // Threads and commenting for the open file.
   const [composer, setComposer] = useState<{ line: number; startLine: number | null } | { file: true } | null>(null)
   useEffect(() => setComposer(null), [selected])
@@ -605,34 +401,13 @@ export function DiffView({ subject, repos, threads, aside, asideLabel = 'Convers
     <div
       className="er-diffview"
       aria-label={focus ? 'Diff, in focus' : undefined}
-      style={
-        focus
-          ? { position: 'fixed', top: focusTop, left: 0, right: 0, bottom: 'var(--terminal-height, 0px)', zIndex: 50, display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 12px 12px', background: 'var(--surface-50, #F1F7FA)' }
-          : { display: 'flex', flexDirection: 'column', gap: 8 }
-      }
+      style={focusMode.style}
     >
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12, fontSize: 13 }}>
         <strong>
           {viewedCount} of {counted.length} file{counted.length === 1 ? '' : 's'} viewed
         </strong>
-        <div role="group" aria-label="History" style={{ display: 'flex', gap: 4 }}>
-          <button type="button" className="er-btn er-btn-sm er-btn-ghost" onClick={() => step(-1)} disabled={history.current.index <= 0} title={`Back to where you were (${MOD}[)`} aria-label="Back">
-            ←
-          </button>
-          <button type="button" className="er-btn er-btn-sm er-btn-ghost" onClick={() => step(1)} disabled={history.current.index >= history.current.places.length - 1} title={`Forward (${MOD}])`} aria-label="Forward">
-            →
-          </button>
-        </div>
-        {navigation && (
-          <>
-            <button type="button" className="er-btn er-btn-sm er-btn-ghost" onClick={() => setQuickOpen('files')} title={`${MOD}P. Shift twice searches files and symbols together`}>
-              Go to file
-            </button>
-            <button type="button" className="er-btn er-btn-sm er-btn-ghost" onClick={() => setQuickOpen('symbols')} title={`${MOD}T`}>
-              Search symbols
-            </button>
-          </>
-        )}
+        <NavButtons nav={nav} navigation={navigation} />
         <div style={{ flex: 1 }} />
         <div role="group" aria-label="Layout" style={{ display: 'flex', gap: 4 }}>
           <button type="button" className={`er-btn er-btn-sm${sideBySide ? '' : ' er-btn-primary'}`} aria-pressed={!sideBySide} onClick={() => sideBySide && toggleSideBySide()}>
@@ -658,35 +433,9 @@ export function DiffView({ subject, repos, threads, aside, asideLabel = 'Convers
             {asideLabel}
           </button>
         )}
-        <button type="button" className={`er-btn er-btn-sm${focus ? ' er-btn-primary' : ' er-btn-ghost'}`} aria-pressed={focus} onClick={toggleFocus} title={focus ? 'Back to the page (F or Escape)' : 'Fill the window with the diff (F)'}>
-          {focus ? 'Exit focus' : 'Focus'}
-        </button>
+        <FocusButton focus={focusMode} what="diff" />
       </div>
-      {(phpRepos.length > 0 || notice) && (
-        <div role="status" style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: 12.5, color: 'var(--ink-600)' }}>
-          {phpRepos.map((repo) => {
-            const status = navStatus.get(repo.repo)
-            if (!status) return null
-            return (
-              <span key={repo.repo} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                {repos.length > 1 && <strong>{repo.repo}:</strong>}
-                <span>{statusText(status)}</span>
-                {status.state === 'not-installed' && (
-                  <button type="button" className="er-btn er-btn-sm" onClick={() => void start(repo.repo, true)} disabled={starting.has(repo.repo)}>
-                    {starting.has(repo.repo) ? 'Installing…' : 'Set up'}
-                  </button>
-                )}
-                {(status.state === 'idle' || status.state === 'failed') && (
-                  <button type="button" className="er-btn er-btn-sm er-btn-ghost" onClick={() => void start(repo.repo, false)} disabled={starting.has(repo.repo)}>
-                    {status.state === 'failed' ? 'Start again' : 'Start now'}
-                  </button>
-                )}
-              </span>
-            )
-          })}
-          {notice && <span style={{ color: 'var(--amber-800)' }}>{notice}</span>}
-        </div>
-      )}
+      <NavStatusLine nav={nav} repos={phpRepos.map((repo) => repo.repo)} named={repos.length > 1} />
       <div style={{ display: 'flex', ...(focus ? { flex: 1, minHeight: 0 } : { height: 'calc(100vh - 150px - var(--terminal-height, 0px))', minHeight: 480 }), border: '1px solid var(--border-200)', borderRadius: 10, overflow: 'hidden', background: 'var(--surface-0, #FFFFFF)' }}>
         <div ref={treePane} style={{ flex: `0 1 ${tree.width}px`, minWidth: 180, overflowY: 'auto' }}>
           <div role="tablist" aria-label="Files" style={{ display: 'flex', gap: 4, padding: '6px 8px 0', position: 'sticky', top: 0, background: 'var(--surface-0, #FFFFFF)', zIndex: 1 }}>
@@ -726,7 +475,7 @@ export function DiffView({ subject, repos, threads, aside, asideLabel = 'Convers
         {tree.handle('Resize the file list')}
         {/* The code keeps at least 320 px: on a narrow window the file list and conversation give way first. */}
         <div style={{ flex: '1 0 320px', minWidth: 320, display: 'flex', flexDirection: 'column', position: 'relative' }}>
-          {quickOpen && <QuickOpen subject={subject} repos={repoNames} mode={quickOpen} onOpen={(repo, path, line, column) => goTo({ repo, path, line, column })} onClose={() => setQuickOpen(null)} />}
+          {nav.quickOpen && <QuickOpen subject={subject} repos={repoNames} mode={nav.quickOpen} onOpen={(repo, path, line, column) => goTo({ repo, path, line, column })} onClose={() => nav.setQuickOpen(null)} />}
           {browsing && (
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: '8px 12px', borderBottom: '1px solid var(--border-200)' }}>
               <span className="mono" style={{ fontSize: 13, fontWeight: 600, overflowWrap: 'anywhere' }}>
@@ -763,11 +512,7 @@ export function DiffView({ subject, repos, threads, aside, asideLabel = 'Convers
               </label>
             </div>
           )}
-          {trail.length > 0 && (
-            <nav aria-label="Where the cursor is" className="mono" style={{ padding: '3px 12px', fontSize: 12, color: 'var(--ink-600)', borderBottom: '1px solid var(--border-200)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              {trail.map((symbol) => symbol.name).join(' › ')}
-            </nav>
-          )}
+          <Breadcrumbs trail={nav.trail} />
           {viewError && <span className="error-text" style={{ padding: '4px 12px' }}>{viewError}</span>}
           {!browsing && conversation && !sameHead && (
             <span className="muted" style={{ padding: '6px 12px', fontSize: 13, borderBottom: '1px solid var(--border-200)' }}>

@@ -19,6 +19,8 @@ export interface DiffTarget {
   branch: string | null
   /** False where no worktree holds the files, so a language server can't follow the code. */
   navigable?: boolean
+  /** A commit whose files are read with git rather than from `path` on disk (the Files screen), so browsing never touches the checkout. */
+  at?: string
 }
 
 /** Finds a diff subject's repos (`ticket:<id>` or `review:<id>`). */

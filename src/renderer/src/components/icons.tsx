@@ -17,6 +17,7 @@ const SHAPES = {
   home: [['path', { d: 'M4 11l8-7 8 7' }], ['path', { d: 'M6 10v10h12V10' }], ['path', { d: 'M10 20v-5h4v5' }]],
   reviews: [['circle', { cx: 11, cy: 11, r: 6 }], ['path', { d: 'M15.5 15.5L20 20M8.5 11h5' }]],
   git: [['circle', { cx: 6, cy: 6, r: 2 }], ['circle', { cx: 6, cy: 18, r: 2 }], ['circle', { cx: 18, cy: 8, r: 2 }], ['path', { d: 'M6 8v8M18 10c0 4-5 4.5-11 6.5' }]],
+  files: [['path', { d: 'M4 6.5A1.5 1.5 0 0 1 5.5 5H10l2 2h6.5A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z' }], ['path', { d: 'M8 12h8M8 15h5' }]],
   crew: [['rect', { x: 5, y: 7, width: 14, height: 12, rx: 4 }], ['path', { d: 'M12 3v4' }], ['circle', { cx: 9.5, cy: 13, r: 1 }], ['circle', { cx: 14.5, cy: 13, r: 1 }]],
   forge: [['path', { d: 'M12 3c1 4 6 6 6 11a6 6 0 0 1-12 0c0-3 2-5 3-7 1 2 2 3 3 3 1-2 0-5 0-7z' }]],
   pipeline: [['circle', { cx: 5, cy: 12, r: 2 }], ['circle', { cx: 12, cy: 12, r: 2 }], ['circle', { cx: 19, cy: 12, r: 2 }], ['path', { d: 'M7 12h3M14 12h3' }]],

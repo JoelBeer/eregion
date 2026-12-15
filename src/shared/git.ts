@@ -255,6 +255,24 @@ export interface ReviewGitPlace {
   count: number | null
 }
 
+/** What the Files screen shows: a branch, tag or commit resolved to its commit. */
+export interface BrowseRef {
+  repoId: number
+  /** As asked for (a branch, tag or sha), or null for your checkout's current commit. */
+  ref: string | null
+  sha: string
+  /** `browse:<repoId>:<sha>`, for reading files and following the code. */
+  subject: string
+  /** Whether a language server can follow the code: only when your checkout is on this commit. */
+  navigable: boolean
+  /** Your checkout's branch, or null when it's on no branch. */
+  checkoutBranch: string | null
+  /** Your checkout's commit. */
+  checkoutSha: string | null
+  /** Files changed in your checkout, which a language server reads as they are on disk. */
+  checkoutChanged: number
+}
+
 /** The diff of one commit against its first parent. */
 export function commitSubject(repoId: number, sha: string): string {
   return `commit:${repoId}:${sha}`
@@ -265,12 +283,19 @@ export function compareSubject(repoId: number, from: string, to: string): string
   return `compare:${repoId}:${encodeURIComponent(from)}..${encodeURIComponent(to)}`
 }
 
-export type GitSubject = { kind: 'commit'; repoId: number; sha: string } | { kind: 'compare'; repoId: number; from: string; to: string }
+/** The files of a repo at one commit, for the Files screen. */
+export function browseSubject(repoId: number, sha: string): string {
+  return `browse:${repoId}:${sha}`
+}
 
-/** A commit or compare diff subject, or null for any other (a ticket's, a review's). */
+export type GitSubject = { kind: 'commit'; repoId: number; sha: string } | { kind: 'compare'; repoId: number; from: string; to: string } | { kind: 'browse'; repoId: number; sha: string }
+
+/** A commit, compare or browse subject, or null for any other (a ticket's, a review's). */
 export function parseGitSubject(subject: string): GitSubject | null {
   const commit = subject.match(/^commit:(\d+):([0-9a-fA-F]{4,64})$/)
   if (commit) return { kind: 'commit', repoId: Number(commit[1]), sha: commit[2] }
+  const browse = subject.match(/^browse:(\d+):([0-9a-fA-F]{4,64})$/)
+  if (browse) return { kind: 'browse', repoId: Number(browse[1]), sha: browse[2] }
   // Git names can't hold "..", so the first one splits from and to.
   const compare = subject.match(/^compare:(\d+):(.+)$/)
   const split = compare ? compare[2].indexOf('..') : -1

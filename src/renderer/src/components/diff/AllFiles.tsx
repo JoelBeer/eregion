@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState, type ReactElement } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { buildFileTree, type TreeFolder } from '@shared/diffReview'
 import { fuzzyFilter } from '@shared/nav'
-import type { RepoDiff } from '@shared/ticketDetail'
+import type { DiffFile } from '@shared/ticketDetail'
 import { errorMessage } from '../../hooks'
 import { STATUS_LETTER } from './FileTree'
 
@@ -25,8 +25,19 @@ export function useRepoFiles(subject: string, repos: string[], wanted: boolean):
   return { files, error }
 }
 
+/** A repo whose files to list, with the ones changed on its branch (none on the Files screen). */
+export interface FilesRepo {
+  repo: string
+  files: Pick<DiffFile, 'path' | 'status'>[]
+}
+
 function Folder({ repo, folder, depth, changed, current, onOpen }: { repo: string; folder: TreeFolder<string>; depth: number; changed: Map<string, string>; current: string | null; onOpen(repo: string, path: string): void }): ReactElement {
-  const [open, setOpen] = useState(false)
+  // A folder holding the open file opens, so the file can be seen in the tree.
+  const holdsCurrent = current !== null && current.startsWith(`${repo}/${folder.path}/`)
+  const [open, setOpen] = useState(holdsCurrent)
+  useEffect(() => {
+    if (holdsCurrent) setOpen(true)
+  }, [holdsCurrent])
   return (
     <div>
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} style={{ display: 'flex', gap: 6, width: '100%', padding: `2px 8px 2px ${8 + depth * 12}px`, border: 'none', background: 'none', cursor: 'pointer', font: 'inherit', fontSize: 13, color: 'var(--ink-600)', textAlign: 'left' }}>
@@ -52,8 +63,13 @@ function Contents({ repo, folder, depth, changed, current, onOpen }: { repo: str
 }
 
 function FileButton({ repo, path, label, depth, changed, selected, onOpen }: { repo: string; path: string; label: string; depth: number; changed?: string; selected: boolean; onOpen(repo: string, path: string): void }): ReactElement {
+  const button = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (selected) button.current?.scrollIntoView({ block: 'nearest' })
+  }, [selected])
   return (
     <button
+      ref={button}
       type="button"
       title={changed ? `${path} (changed on this branch)` : path}
       onClick={() => onOpen(repo, path)}
@@ -71,10 +87,10 @@ function FileButton({ repo, path, label, depth, changed, selected, onOpen }: { r
 }
 
 /**
- * The whole worktree, not just the changed files: folders start closed, a filter narrows it, and files changed on
- * the branch are marked with their status letter.
+ * The whole worktree, not just the changed files: folders start closed (but the open file's), a filter narrows it,
+ * and files changed on the branch are marked with their status letter.
  */
-export function AllFiles({ subject, repos, current, onOpen }: { subject: string; repos: RepoDiff[]; current: string | null; onOpen(repo: string, path: string): void }): ReactElement {
+export function AllFiles({ subject, repos, current, onOpen }: { subject: string; repos: FilesRepo[]; current: string | null; onOpen(repo: string, path: string): void }): ReactElement {
   const names = useMemo(() => repos.map((repo) => repo.repo), [repos])
   const { files, error } = useRepoFiles(subject, names, true)
   const [filter, setFilter] = useState('')

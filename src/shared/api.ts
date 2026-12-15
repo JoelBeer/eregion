@@ -25,7 +25,7 @@ import type { Chat, NewChat } from './forge'
 import type { CrewStats } from './crew'
 import type { CursorCostsStatus, GitHubAccount, GitHubSignIn, GitHubUser, ImportAssignees, LinearState, LinearStatus, LinearTeam, LinearUser, LinearViewer, PullRequest } from './integrations'
 import type { CommitRules, CommitStyle } from './commits'
-import type { CheckoutStatus, CreatedTag, DeletedTags, GitCommit, GitCommitDetail, GitCompare, GitRefs, GitTagDetail, LogScope, NewTag, ReviewGitPlace, SwitchRequest, SwitchResult, TagCheck, TagFamily, TicketGitRepo } from './git'
+import type { BrowseRef, CheckoutStatus, CreatedTag, DeletedTags, GitCommit, GitCommitDetail, GitCompare, GitRefs, GitTagDetail, LogScope, NewTag, ReviewGitPlace, SwitchRequest, SwitchResult, TagCheck, TagFamily, TicketGitRepo } from './git'
 import type { Palette } from './robot'
 import type { QwenVoiceStatus } from './qwenVoice'
 
@@ -167,6 +167,8 @@ export interface EregionApi {
   getGitDiff(subject: string): Promise<RepoDiff[]>
   /** The commits, pull requests and tickets between two branches, tags or commits. */
   getGitCompare(repoId: number, from: string, to: string): Promise<GitCompare>
+  /** A branch, tag or commit (null: your checkout's commit) resolved for the Files screen, with whether code navigation works there. */
+  getBrowseRef(repoId: number, ref: string | null): Promise<BrowseRef>
   /** Your checkout: its branch, against its upstream, and what's changed. */
   getCheckoutStatus(repoId: number): Promise<CheckoutStatus>
   /** Switches your checkout's branch; with `stash`, changed files are stashed first. */
@@ -530,6 +532,7 @@ export const API_METHODS = [
   'navReadFile',
   'navTextSearch',
   'getGitRefs',
+  'getBrowseRef',
   'listTagFamilies',
   'setTagFamilyColour',
   'setReleaseFamily',

@@ -327,6 +327,7 @@ export function GitScreen({ projectId, repoId: routeRepoId }: { projectId: numbe
                 onDiff={(title, file) => setDiff({ subject: commitSubject(repoId, selection.sha), title, file })}
                 onTag={(commit) => setTagging(commit)}
                 onBranch={(sha) => setPicker({ newFrom: { ref: sha, label: `From commit ${short(sha)}` } })}
+                onBrowse={(sha) => navigate({ name: 'files', projectId, repoId, ref: sha })}
                 onOpenTag={(name) => setSelection({ kind: 'tag', name })}
               />
             )}
@@ -396,6 +397,7 @@ function CommitDetails({
   onDiff,
   onTag,
   onBranch,
+  onBrowse,
   onOpenTag
 }: {
   repoId: number
@@ -408,6 +410,7 @@ function CommitDetails({
   onDiff: (title: string, file: string | null) => void
   onTag: (commit: GitCommit) => void
   onBranch: (sha: string) => void
+  onBrowse: (sha: string) => void
 }): ReactElement {
   const detail = useQuery(() => window.eregion.getGitCommit(repoId, sha), [repoId, sha], (event) => event.type === 'git-changed' && event.repoId === repoId)
   const [copied, setCopied] = useState(false)
@@ -480,6 +483,9 @@ function CommitDetails({
         </button>
         <button type="button" className="er-btn er-btn-sm er-btn-ghost" onClick={() => onBranch(commit.sha)}>
           New branch from here…
+        </button>
+        <button type="button" className="er-btn er-btn-sm er-btn-ghost" onClick={() => onBrowse(commit.sha)} title="Every file as it is at this commit, on the Files screen">
+          Browse files
         </button>
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
