@@ -181,6 +181,12 @@ Children get stuck on a word.
     expect(specApprovalBlockers(SPEC)).toEqual([])
   })
 
+  it('keeps what can only be confirmed after release out of the behaviours, and needs no After release section', () => {
+    const spec = parseSpec(`${SPEC}\n## After release\n- S3: The hints show in the live app's analytics. Sam confirms it the day after deploy.\n`)
+    expect(spec.problems).toEqual([])
+    expect(spec.behaviours.map((behaviour) => behaviour.id)).toEqual(['S1', 'S2'])
+  })
+
   it('says what makes a spec unreadable, and blocks approval until it is written and valid', () => {
     const broken = SPEC.replace('## Contracts', '## Interfaces').replace('- **S2**: A third', '- A third').replace('- S1:', '- S1:') + '- S1: again\n'
     expect(parseSpec(broken).problems).toEqual(['Missing the "## Contracts" heading', `Can't read the behaviour "A third wrong try shows the second letter too". Start it with its id, like "S1: …"`])

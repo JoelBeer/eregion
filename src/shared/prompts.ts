@@ -239,7 +239,10 @@ What's wrong or missing today, from the user's side, in a few sentences.
 - <where tests prove the behaviour: the highest seam, such as the HTTP endpoint or the page>
 
 ## Out of scope
-- <what this ticket deliberately leaves alone>`,
+- <what this ticket deliberately leaves alone>
+
+## After release
+- <what can only be confirmed once this is merged or deployed, who confirms it and how>  (or: None)`,
   questions: `{
   "questions": [
     {
@@ -473,6 +476,7 @@ export const SPEC_PROMPTS = {
   plan: `The spec. Once the plan is agreed, also write {{outputs.dir}}/spec.md: what must be true when this ticket is done, from the user's side, and keep it up to date as the plan changes. Build is held to it and Review checks it item by item, so:
 - Write it from the ticket and this conversation, not by restating the plan's steps. It says what, never how.
 - Each behaviour under Behaviour gets an id (S1, S2…) and is something someone could check from the outside: a request and its response, a page and what it shows, a command and its result. Cover the edge cases the conversation settled.
+- Every behaviour must be provable before the ticket merges, in its own worktrees and running environment: by a test, a request to the ticket's app, a page in it, a command there or a file in the diff. That's all Build and Review can reach, so a behaviour they can't prove sends the ticket round and round. What can only be confirmed after merge or deploy (on staging or production, in an outside service such as a data warehouse, or by someone else) isn't a behaviour: put it under After release, saying who confirms it and how.
 - Contracts are the shapes other code relies on: API requests and responses, schema, events. No file paths or code.
 - Keep it to this ticket. What it leaves alone goes under Out of scope.
 Eregion only enables approval once spec.md is valid too.
@@ -482,16 +486,17 @@ spec.md format. Keep the headings exactly as shown:
   build: `The approved spec:
 {{outputs.spec}}
 
-The spec says what must be true; the plan says how. If following the plan wouldn't meet the spec, meet the spec, and record the change under Deviations from the plan. If the spec itself can't be met as written, don't change what it means: describe why under Blocked and finish, because the spec has to change in Plan first. Make sure there's a test for each behaviour (S1, S2…) at the seam the spec names.`,
+The spec says what must be true; the plan says how. If following the plan wouldn't meet the spec, meet the spec, and record the change under Deviations from the plan. If the spec itself can't be met as written, don't change what it means: describe why under Blocked and finish, because the spec has to change in Plan first. A behaviour that can only be confirmed after merge or deploy is one of those: say so under Blocked the first time, rather than trying again. Make sure there's a test for each behaviour (S1, S2…) at the seam the spec names.`,
   review: `The approved spec:
 {{outputs.spec}}
 
 Audit the spec first. Check every behaviour in it (S1, S2…) against the running app and the tests, whatever the plan or the builder's notes say. A behaviour that isn't met is a high issue: raise it as one, and the verdict is fail. Add the audit to review.json as a "spec" list with one entry for every behaviour, saying met or not-met and the evidence (what you ran, read or saw), like this:
-{{format.spec_audit}}`,
+{{format.spec_audit}}
+After release isn't part of the audit: don't check or raise anything under it. If a behaviour can only be confirmed after merge or deploy, no build can meet it. Mark it not-met with that as the evidence, and raise one high issue whose fix is to move it to After release in Plan.`,
   pr: `The approved spec:
 {{outputs.spec}}
 
-Write How to test from the spec's behaviours that this repo's changes affect, as steps a reviewer can follow.`,
+Write How to test from the spec's behaviours that this repo's changes affect, as steps a reviewer can follow. If the spec lists anything under After release that this repo's changes affect, add an "## After release" section to the description: a checklist of each item, with who confirms it.`,
   context: `The approved spec, for what this ticket must do:
 {{outputs.spec}}`
 } as const
@@ -524,6 +529,7 @@ export const PROOF_PROMPTS = {
 - Each check says what to do and what to expect, in plain words. Say what to prove, not how: name the route or the page and the result. The exact commands are worked out once the code exists.
 - "Kind: api" is a request and its response. "Kind: ui" is a recording of the page. Where a change shows in both, write one of each.
 - Covers lists the spec behaviours (S1, S2…) the check proves. Every behaviour needs a check, or a line under "## Not checked" saying why not. Leave Covers out when there's no spec.
+- Every check runs against this ticket's own running app before merge: nothing that needs staging, production or an outside service. Not checked is for a behaviour Review proves another way, such as a test or a file in the diff. Something that can only be confirmed after release isn't a behaviour at all: it goes under the spec's After release.
 - Add a Before line when the base branch gives a different answer today, so the two can be compared.
 - Keep them few and worth watching: two to five checks for most tickets. Put checks that change data after the ones that only read.
 Eregion only enables approval once checks.md is valid too.
