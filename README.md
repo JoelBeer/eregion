@@ -131,6 +131,12 @@ To use more than one GitHub account (personal and work, say), add them in **Sett
 | Linear tokens | in the app data, encrypted with Electron's safeStorage (the OS keychain where there is one) |
 | Whisper models | the app's cache, downloaded from Hugging Face only when you press Download in Settings › Voice |
 
+## On Helm
+
+If Helm, a personal dashboard, has been used on the same computer, Eregion writes one line for it: how many tickets and review requests wait on you. It holds counts only, never a ticket's text, a repo or a name. The file is `eregion.json` in Helm's usual tiles folder (`%APPDATA%\helm-dashboard\tiles`). It's written while Eregion is open, a few seconds after something changes and every 5 minutes.
+
+## Your checkouts
+
 Your own checkouts are never written to: tickets work in worktrees, rule-file edits go through a pull request, and the agents can't commit, push or switch branches.
 
 ## Develop
