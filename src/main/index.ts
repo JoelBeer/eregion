@@ -6,11 +6,13 @@ import { createBackend, type Backend, type Host } from './api'
 import { getSetting } from './db'
 import type { TerminalPlace } from '@shared/terminal'
 import { openDatabase, type Db } from './db'
+import { countWaiting, findHelmTiles, HelmTile } from './helmTile'
 import { openUrl } from './openUrl'
 import { useLoginEnvironment } from './runner/environment'
 
 let db: Db
 let backend: Backend | null = null
+let helmTile: HelmTile | null = null
 let mainWindow: BrowserWindow | null = null
 // One Eregion at a time: they would share the database. Opening it again brings this window back.
 const firstInstance = app.requestSingleInstanceLock()
@@ -101,6 +103,7 @@ const host: Host = {
   },
   emit(event: EregionEvent) {
     mainWindow?.webContents.send('event', event)
+    if (event.type === 'ticket-changed' || event.type === 'reviews-changed') helmTile?.changed()
   },
   notify(title, body) {
     if (Notification.isSupported() && !mainWindow?.isFocused()) new Notification({ title, body }).show()
@@ -190,6 +193,15 @@ app.whenReady().then(async () => {
   backend = createBackend(db, host, { timers: true, ...(fake ? { agentCommand: () => fake, workspaceRoot: join(app.getPath('userData'), 'workspaces') } : {}) })
   registerIpc(backend.api)
   createWindow()
+  // The scripted stand-in's tickets aren't real, so they don't belong on anyone's dashboard.
+  if (!fake) {
+    const running = backend
+    helmTile = new HelmTile(
+      () => findHelmTiles(app.getPath('appData')),
+      () => countWaiting(running)
+    )
+    void helmTile.start()
+  }
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
@@ -226,6 +238,7 @@ app.on('before-quit', (event) => {
   // Stop the services Eregion started (dev servers and the like) before the app goes.
   event.preventDefault()
   quitting = true
+  helmTile?.stop()
   void backend.shutdown().finally(() => app.quit())
 })
 
